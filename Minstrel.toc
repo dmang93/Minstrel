@@ -1,0 +1,11 @@
+## Interface: 16001, 16002
+## Title: Minstrel
+## IconTexture: Interface\Icons\inv_misc_drum_01
+## Notes: Know what's playing. Play any zone's music in place of the game's, shuffle your area's themes, and set the Music volume.
+## Author: dmang93
+## Version: 0.1.0
+## SavedVariables: MinstrelDB
+
+Data.lua
+Titles.lua
+Core.lua

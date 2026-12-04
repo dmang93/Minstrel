@@ -1,0 +1,15 @@
+# Python cache from the build tools
+__pycache__/
+*.pyc
+
+# Game tables and the community listfile used to build Data.lua (not part of the addon)
+*.csv
+!tools/track_lengths.csv
+listfile*.txt
+
+# Editor and OS clutter
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
