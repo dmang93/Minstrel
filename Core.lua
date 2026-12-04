@@ -54,7 +54,7 @@ local function ShowHelp()
     "Or open the track list and pick one track. Next then steps through the list.",
     "Songs play in place of the zone music, at your Music volume. Hover the speaker for the volume slider, click it to mute.",
     "Click the zone name to browse any zone's music. The return button brings you back to where you are.",
-    "Hover a track to see its game file and file ID. (beta) means the music for that place isn't confirmed in game yet.",
+    "Hover a track to see its game file and file ID.",
     "Day and night use the server clock: day is " .. db.dayStart .. ":00 to " .. db.nightStart .. ":00. Shuffle plays day themes in the day and night themes at night.",
     "Commands:",
     "  /minst - show this help",
@@ -351,8 +351,6 @@ local function HideFileTip()
   fileTip:Hide()
 end
 
-local currentBeta   -- where beta music comes from (nil when it's confirmed)
-local BETA_MARK = " |cff999999(beta)|r"
 
 local function ShowFileTip(fileID)
   HideFileTip()
@@ -361,9 +359,6 @@ local function ShowFileTip(fileID)
   local line = "|cffaaaaaaFile:|r " .. raw .. "  |cff888888(" .. fileID .. ")|r"
   if DATA.versions[fileID] == "new" then
     line = line .. "\n" .. GREEN .. "New in Forever|r"
-  end
-  if currentBeta then
-    line = line .. "\n|cffffaa33Beta:|r " .. currentBeta:gsub("^%l", string.upper) .. ". Being confirmed in game."
   end
   fileTip.text:SetText(line)
   fileTip:SetHeight(math.max(18, fileTip.text:GetStringHeight() + 8))
@@ -548,20 +543,20 @@ local function UpdateDropdownText()
     if it.header then sections = sections + 1 end
   end
   if shuffling and radioFile and selectedFile == radioFile then
-    dropdown.text:SetText(LABEL_GREEN .. "Shuffle:|r  " .. TrackName(radioFile) .. (currentBeta and BETA_MARK or ""))
+    dropdown.text:SetText(LABEL_GREEN .. "Shuffle:|r  " .. TrackName(radioFile))
   elseif selectedFile and sections <= 1 then
-    dropdown.text:SetText(TrackName(selectedFile) .. (currentBeta and BETA_MARK or ""))
+    dropdown.text:SetText(TrackName(selectedFile))
   elseif selectedFile then
     -- Show "Section: title" (label muted) if it fits, otherwise just the title.
-    local full = "|cff999999" .. (selectedSection or "") .. ":|r  " .. TrackName(selectedFile) .. (currentBeta and BETA_MARK or "")
+    local full = "|cff999999" .. (selectedSection or "") .. ":|r  " .. TrackName(selectedFile)
     dropdown.text:SetText(full)
     local w = dropdown.text:GetWidth()
     if w > 0 and dropdown.text:GetUnboundedStringWidth() > w then
-      dropdown.text:SetText(TrackName(selectedFile) .. (currentBeta and BETA_MARK or ""))
+      dropdown.text:SetText(TrackName(selectedFile))
     end
   else
     local n = #Candidates(trackItems)
-    dropdown.text:SetText("|cffcccccc" .. n .. (n == 1 and " possible track" or " possible tracks") .. "|r" .. (currentBeta and BETA_MARK or ""))
+    dropdown.text:SetText("|cffcccccc" .. n .. (n == 1 and " area track" or " area tracks") .. "|r")
   end
 end
 
@@ -571,7 +566,7 @@ local function ItemText(item)
     return (item.active and "|cffffd100" or "|cffaaaaaa") .. item.header .. "|r"
   end
   if item.fileID then
-    local name = TrackName(item.fileID) .. (currentBeta and BETA_MARK or "")
+    local name = TrackName(item.fileID)
     if currentFile == item.fileID or (shuffling and radioFile == item.fileID) then
       name = name .. "  " .. GREEN .. "(playing)|r"
     end
@@ -644,7 +639,7 @@ local function TrackListItems()
   local n = #Candidates(trackItems)
   local items = {
     {
-      label = "|cffffd100Shuffle|r  |cff999999(" .. n .. (n == 1 and " possible track)" or " possible tracks)") .. "|r",
+      label = "|cffffd100Shuffle|r  |cff999999(" .. n .. (n == 1 and " area track)" or " area tracks)") .. "|r",
       checked = (selectedFile == nil or shuffling),
       onClick = function()
         if shuffling then
@@ -757,7 +752,6 @@ function Minstrel_Refresh()
   hereButton:SetShown(browsing)
 
   trackItems = BuildTrackItems(entry)
-  currentBeta = entry and entry.beta or nil
 
   RadioCheck()
   -- During random play, the selection is the song playing.
@@ -1388,7 +1382,7 @@ local function DevReport()
   DevPrint(("Music entry used: %s%s"):format(
     not entry and "none (no data for this place)" or (fromSub and "subzone" or "zone"),
     (entry and entry.inside) and " (has Outside/Inside)" or ""))
-  if entry and entry.beta then DevPrint("Beta: " .. entry.beta) end
+  if entry and entry.beta then DevPrint("Unconfirmed (not shown to players): " .. entry.beta) end
   DevPrint(("Server time %02d:%02d - %s (day is %d:00 to %d:00)"):format(h, m, IsDay() and "day" or "night", db.dayStart, db.nightStart))
   if browseZone then
     DevPrint(("Window is browsing: %q / %q"):format(browseZone, browseSub or ""))

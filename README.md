@@ -39,7 +39,7 @@ Because it's the regular Music channel:
 | Button | What it does |
 |---|---|
 | **Zone name** | Browse the music of any zone. While you're browsing, the return button next to it takes you back to where you are. |
-| **Track box** | Shows how many tracks can play here, or what's playing. Click it for the full list. |
+| **Track box** | Shows how many tracks can play here ("4 area tracks"), or what's playing. Click it for the full list. |
 | **Speaker** | Hover for the Music volume slider. Click to mute or unmute. Mouse wheel changes the volume. |
 | **Play / Stop** | Shuffles this area's music until you stop it, or plays the track you picked. "Shuffle" at the top of the track list does the same. |
 | **Next** | Next song. With a track picked, the next one in the list. |
@@ -66,11 +66,8 @@ Type `/minst` (or `/minstrel`) for the full list.
 
 ## FAQ
 
-**Why does it say "4 possible tracks" instead of the song that's playing?**
-WoW doesn't tell addons which zone song it's playing, so nobody can show that. Minstrel shows the tracks the game can pick from in that spot. If you want the actual song name, press Play and let Minstrel play the music itself.
-
-**What does (beta) next to a track mean?**
-A few places don't have music linked to them in the game data. For those, Minstrel takes the music from the closest match, like a building with the same name or the area around it. They're marked (beta) until someone confirms them in game. Hover the track to see where the music comes from. If one sounds wrong, let me know in the comments.
+**Why does it say "4 area tracks" instead of the song that's playing?**
+WoW doesn't tell addons which zone song it's playing, so nobody can show that. Minstrel shows the tracks the game can pick from in that spot, for the current time of day. If you want the actual song name, press Play and let Minstrel play the music itself.
 
 **Does it change my sound settings?**
 Only the Music ones. The speaker's slider is your Music volume, the same setting as in the game's Sound options. And if Music is switched off when you press Play, Minstrel switches it on for you and back off when you stop (or log out, or reload). If the game crashes mid-song, it's switched back off the next time you log in. Nothing else is changed.
@@ -86,6 +83,7 @@ Yes. Hover the track to see its file ID, then type `/minst rename <fileID> <your
 ## Known issues
 
 - Some buildings, like most inns, play music the game doesn't link to the area, so Minstrel can't show it.
+- A few places have no music linked to them in the game data. For those, Minstrel uses the music of the matching building or the area around it. If one sounds wrong, let me know.
 - Places with separate inside and outside music list both, because WoW can't reliably tell an addon when you're indoors.
 
 ---

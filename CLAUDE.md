@@ -1,5 +1,9 @@
 # Minstrel — project notes
 
+Wording (owner, Dec 4): the count says "N area tracks" (was "N possible tracks"; "area themes" was tried and dropped:
+"track" is the word used everywhere else in the window); older notes
+below that say "possible tracks" mean this.
+
 **PLAYBACK (current, Dec 3 2026 — supersedes every Dialog/Master/mute note below):** owner
 tested `/run PlayMusic(53200)` with Music on: it REPLACES the zone music (StopMusic hands it
 back). So samples and random play use `PlayMusic` via `StartMusic()`/`EndMusic()`: Music
@@ -274,6 +278,12 @@ Minstrel_Data = {
 
 ## Confirmed vs. beta "(beta)" (owner's rule)
 
+**Owner decision, Dec 4: NO beta shown to players anywhere** (no marks, list note, tooltip
+line or FAQ). Data.lua still carries `beta = "<source>"` per entry so playtesting can confirm
+them; it appears only in the developer report (`/minst where`, "Unconfirmed (not shown to
+players)"). README "Known issues" has one neutral line that some places use the music of a
+matching building or the surrounding area. Everything below about marks is superseded.
+
 Unconfirmed music is SHOWN, marked as beta: the builder writes `beta = "<source>"` on the
 entry, and the addon adds a grey "(beta)" after every track there (list, box, count) and
 "Beta: <source>. Being confirmed in game." in the hover file tooltip. `/minst where` prints it.
@@ -392,6 +402,13 @@ Sections: Window (show mini player, lock, Reset position), Music (day/night hour
 with -/+, Radio mode), Other (login message, developer mode). Window and slash commands
 call the same `Set...` functions, so they always agree; `UpdateSettings()` refreshes the
 window after any change.
+
+## Planned for 0.2.0: Favorites (owner, Dec 4)
+No second dropdown. A star on each track row in the track list toggles it (any zone, also
+while browsing). "Favorites" sits at the top of the zone list like a zone: the track box lists
+the starred tracks, Shuffle plays only them and does NOT follow area changes; the return
+button goes back to following your location. Saved in MinstrelDB (shared across characters
+unless the owner decides otherwise). Build it on a git branch.
 
 ## Pre-release pass (Dec 4, 2026)
 Fixed: (1) PLAYER_LOGOUT now StopMusic()s Minstrel's song, so it can't outlive a /reload with
