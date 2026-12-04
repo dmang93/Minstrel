@@ -17,6 +17,7 @@ local defaults = {
   dev = false,        -- developer mode: extra commands and chat output for bug fixing
   musicOnByUs = false, -- Play switched Music on (it was off); switched back off when playback ends
   unmuteVolume = 0.8, -- Music volume to go back to when the speaker is clicked again
+  titles = {},        -- the player's own track names (/minst rename), kept through updates
   dayStart = 6,       -- server hour day music starts (approximate)
   nightStart = 18,    -- server hour night music starts (approximate)
   point = { "CENTER", "UIParent", "CENTER", 0, 200 },
@@ -48,27 +49,29 @@ local function OnOff(v) return v and "on" or "off" end
 
 local function ShowHelp()
   local lines = {
-    "Minstrel - shows the music for your current zone, subzone or cave.",
-    "The box shows how many tracks can play here. Click Play to shuffle this area's music, the way the game picks it: it keeps playing (a new song when one ends, new music when you move) until you press Stop. Or choose one track from the dropdown to hear just that one. Minstrel's songs play in place of the zone music, at your Music volume; Stop gives the zone music back. Hover the speaker for the volume, click it to mute.",
-    "Click the zone name at the top to browse the music of any zone. The return button takes you back to where you are.",
-    "Hover a track title to see its game file.",
-    "(beta) after a track: music for this place is in beta until confirmed in game. Hover a track for details.",
-    "Day/night: uses the server clock. Day music is " .. db.dayStart .. ":00 to " .. db.nightStart .. ":00 (default 6 to 18).",
+    "Minstrel - shows the music for wherever you are, and plays it.",
+    "Play shuffles this area's music: a new song when one ends, new music when you move, until you press Stop. Next skips a song.",
+    "Or open the track list and pick one track. Next then steps through the list.",
+    "Songs play in place of the zone music, at your Music volume. Hover the speaker for the volume slider, click it to mute.",
+    "Click the zone name to browse any zone's music. The return button brings you back to where you are.",
+    "Hover a track to see its game file and file ID. (beta) means the music for that place isn't confirmed in game yet.",
+    "Day and night use the server clock: day is " .. db.dayStart .. ":00 to " .. db.nightStart .. ":00. Shuffle plays day themes in the day and night themes at night.",
     "Commands:",
     "  /minst - show this help",
     "  /minst show - show or hide the window (now " .. (db.shown and "shown" or "hidden") .. ")",
     "  /minst lock - lock or unlock dragging the window (now " .. (db.locked and "locked" or "unlocked") .. ")",
     "  /minst reset - move the window back to the center of the screen",
     "  /minst day <start> <night> - set day/night hours, e.g. /minst day 6 18",
-    "  /minst loginhelp - show the Minstrel message in chat when you log in (now " .. OnOff(db.loginHelp) .. ")",
+    "  /minst rename <fileID> <name> - give a track your own name (leave the name out to undo)",
+    "  /minst loginhelp - the two tips in chat when you log in (now " .. OnOff(db.loginHelp) .. ")",
     "  /minst dev - developer mode, for bug fixing (now " .. OnOff(db.dev) .. ")",
-    "  /minst settings - open the settings window (or click the cogwheel on the window)",
+    "  /minst settings - open the settings window (or click the cogwheel)",
   }
   if db.dev then
     lines[#lines + 1] = "Developer commands:"
     lines[#lines + 1] = "  /minst where - full report of location, music data and track, to copy into a bug report"
     lines[#lines + 1] = "  /minst play <fileID> - play any music file by its ID"
-    lines[#lines + 1] = "  /minst stop - stop the sample"
+    lines[#lines + 1] = "  /minst stop - stop whatever Minstrel is playing"
     lines[#lines + 1] = "  /minst here - stop browsing and show where you are"
     lines[#lines + 1] = "  Area changes are printed in chat while developer mode is on."
   end
@@ -90,7 +93,7 @@ end
 
 -- Your own titles in Titles.lua win over the built-in ones.
 local function TrackName(fileID)
-  local custom = Minstrel_Titles and Minstrel_Titles[fileID]
+  local custom = (db and db.titles and db.titles[fileID]) or (Minstrel_Titles and Minstrel_Titles[fileID])
   return custom or DATA.names[fileID] or DATA.files[fileID] or ("File " .. fileID)
 end
 
@@ -266,8 +269,11 @@ local function CenterMessage(text)
   end
 end
 
+local expectMusic   -- the Music switch state Minstrel just set (to tell it from the player's own)
+
 local function SetGameMusic(on, quiet)
   if GameMusicOn() == on then return end
+  expectMusic = on
   SetCVar("Sound_EnableMusic", on and "1" or "0")
   if not quiet then CenterMessage(on and (MUSIC_ENABLED or "Music Enabled") or (MUSIC_DISABLED or "Music Disabled")) end
   if UpdateMuteButton then UpdateMuteButton() end
@@ -1241,8 +1247,18 @@ local function CreateUI()
   dropdown:SetBackdropColor(0.1, 0.1, 0.1, 0.9)
   dropdown:SetBackdropBorderColor(unpack(BORDER_COLOR))
   dropdown:SetScript("OnClick", ToggleTrackList)
-  dropdown:SetScript("OnEnter", function() ShowFileTip(selectedFile) end)
-  dropdown:SetScript("OnLeave", HideFileTip)
+  dropdown:SetScript("OnEnter", function(self)
+    if selectedFile then
+      ShowFileTip(selectedFile)
+    else
+      -- Nothing chosen yet: say what the box is for.
+      GameTooltip:SetOwner(self, "ANCHOR_TOP")
+      GameTooltip:SetText("Tracks")
+      GameTooltip:AddLine("Click to see the music for this place and pick a track.", 1, 1, 1, true)
+      GameTooltip:Show()
+    end
+  end)
+  dropdown:SetScript("OnLeave", function() HideFileTip() GameTooltip:Hide() end)
 
   -- Gold down arrow, drawn the same way as the play icon.
   dropdown.arrow = Glyph(dropdown, "down")
@@ -1389,6 +1405,8 @@ local function DevReport()
   end
 end
 
+local lastMusicOn   -- the Music switch as last seen, to notice the player changing it
+
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("ADDON_LOADED")
 ev:SetScript("OnEvent", function(self, event, arg1, arg2)
@@ -1399,17 +1417,35 @@ ev:SetScript("OnEvent", function(self, event, arg1, arg2)
     C_Timer.After(1, function()
       local general = ChatFrame1 or DEFAULT_CHAT_FRAME
       general:AddMessage(GREEN .. "Minstrel:|r " .. WHITE .. "shows the music for where you are. Type /minst to see all settings and commands.|r")
-      general:AddMessage(GREEN .. "Minstrel:|r " .. WHITE .. "click Play to hear this area's music, with the name of each song, until you press Stop.|r")
+      general:AddMessage(GREEN .. "Minstrel:|r " .. WHITE .. "click Play to shuffle this area's music and see each song's name, until you press Stop.|r")
     end)
   end
   if event == "CVAR_UPDATE" then
     -- Only the Music switch and Music volume matter; skip the rest.
     local name = arg1 and tostring(arg1):lower()
-    if not name or name == "sound_enablemusic" or name == "sound_musicvolume" then UpdateMuteButton() end
+    if name and name ~= "sound_enablemusic" and name ~= "sound_musicvolume" then return end
+    local on = GameMusicOn()
+    if on ~= lastMusicOn then
+      lastMusicOn = on
+      if expectMusic == on then
+        expectMusic = nil                      -- Minstrel's own change
+      elseif not on and (shuffling or currentFile) then
+        -- The player switched Music off mid-song (key binding or Sound options):
+        -- respect it and stop, instead of switching it back on for the next song.
+        db.musicOnByUs = false
+        if shuffling then RadioStop() else StopSample() end
+        UpdateDropdownText()
+        UpdatePlayButton()
+      end
+    end
+    UpdateMuteButton()
     return
   end
   if event == "PLAYER_LOGOUT" then
-    if db.musicOnByUs then db.musicOnByUs = false SetGameMusic(false, true) end   -- leave Music as the player had it
+    -- Stop Minstrel's song so it can't outlive a /reload with nothing to stop it,
+    -- and leave Music as the player had it.
+    if nowPlaying then StopMusic() end
+    if db.musicOnByUs then db.musicOnByUs = false SetGameMusic(false, true) end
     return
   end
   if event == "ADDON_LOADED" then
@@ -1424,6 +1460,7 @@ ev:SetScript("OnEvent", function(self, event, arg1, arg2)
       db.musicOnByUs = false
       SetGameMusic(false, true)
     end
+    lastMusicOn = GameMusicOn()
     CreateUI()
     self:UnregisterEvent("ADDON_LOADED")
     self:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -1432,7 +1469,6 @@ ev:SetScript("OnEvent", function(self, event, arg1, arg2)
     self:RegisterEvent("ZONE_CHANGED_NEW_AREA")
     self:RegisterEvent("PLAYER_LOGOUT")   -- also fires on /reload
     self:RegisterEvent("CVAR_UPDATE")
-    -- Day/night can flip without an area change.
     -- Day/night can flip without an area change. Skipped while the window is hidden
     -- and nothing is playing at random (nothing would change).
     C_Timer.NewTicker(60, function()
@@ -1442,10 +1478,6 @@ ev:SetScript("OnEvent", function(self, event, arg1, arg2)
     OnAreaChanged()
   end
 end)
-
----------------------------------------------------------------------------
--- Slash commands
----------------------------------------------------------------------------
 
 ---------------------------------------------------------------------------
 -- Settings: one set of actions, used by both the settings window and the
@@ -1592,16 +1624,16 @@ local function CreateSettings()
 
   Section("Music")
   -- Day and night hours: the other one is moved along if they'd become equal.
-  Hour("Day music starts", "Server time. Day and night music only differ in some places.\n/minst day <start> <night>",
+  Hour("Day music starts", "Server time. Shuffle plays day themes in the day and night themes at night.\n/minst day <start> <night>",
     function() return db.dayStart end,
     function(h) if h == db.nightStart then h = (h + 1) % 24 end SetHours(h, db.nightStart) end)
-  Hour("Night music starts", "Server time. Day and night music only differ in some places.\n/minst day <start> <night>",
+  Hour("Night music starts", "Server time. Shuffle plays day themes in the day and night themes at night.\n/minst day <start> <night>",
     function() return db.nightStart end,
     function(h) if h == db.dayStart then h = (h + 1) % 24 end SetHours(db.dayStart, h) end)
   y = y - 8
 
   Section("Other")
-  Check("Message in chat at login", "One line at login pointing to /minst.\n/minst loginhelp",
+  Check("Message in chat at login", "Two short tips in chat when you log in.\n/minst loginhelp",
     function() return db.loginHelp end, SetLoginHelp)
   Check("Developer mode", "Extra commands and chat lines for bug reports (/minst where).\n/minst dev",
     function() return db.dev end, SetDev)
@@ -1623,6 +1655,10 @@ ToggleSettings = function()
   settings = settings or CreateSettings()
   settings:SetShown(not settings:IsShown())
 end
+
+---------------------------------------------------------------------------
+-- Slash commands
+---------------------------------------------------------------------------
 
 SLASH_MINSTREL1 = "/minst"
 SLASH_MINSTREL2 = "/minstrel"
@@ -1648,7 +1684,8 @@ SlashCmdList.MINSTREL = function(msg)
     SetLoginHelp(not db.loginHelp)
     Print("Login message " .. OnOff(db.loginHelp) .. ".")
   elseif cmd == "stop" then
-    StopSample()
+    if shuffling then RadioStop() else StopSample() end
+    UpdateDropdownText()
     UpdatePlayButton()
   elseif cmd == "play" then
     local id = tonumber(rest)
@@ -1666,6 +1703,20 @@ SlashCmdList.MINSTREL = function(msg)
     end
   elseif cmd == "where" then
     DevReport()
+  elseif cmd == "rename" then
+    -- /minst rename <fileID> <new name>   (no name: back to the built-in one)
+    local id, name = rest:match("^(%d+)%s*(.-)%s*$")
+    id = tonumber(id)
+    if not id then
+      Print("Usage: /minst rename <fileID> <new name>. Hover a track to see its file ID. Leave the name out to undo.")
+    elseif name == "" then
+      db.titles[id] = nil
+      Print(("Track %d is back to its built-in name: %s"):format(id, TrackName(id)))
+    else
+      db.titles[id] = name
+      Print(("Track %d is now called: %s"):format(id, name))
+    end
+    Minstrel_Refresh()
   elseif cmd == "reset" then
     ResetPosition()
   else

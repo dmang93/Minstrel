@@ -27,25 +27,21 @@ Last updated: 2026-12-03.
 
 ## What the owner wants (keep to these)
 
-- **Display only by default.** Samples play with `PlaySoundFile(fileID, "Master")` as a
-  one-off sound. Settings are never changed — with ONE owner-approved exception, the game's
-  Music on/off switch (`Sound_EnableMusic`), never volume and never Loop Music:
-  * **Play mutes it** (sample or Radio) so the pick isn't heard over zone music, and turns it
-    back on when the sample is stopped or ends by itself (polled with `C_Sound.IsPlaying`),
-    or when Radio mode stops. Only undone if Play did it (`mutedForPlay`); music the player
-    had off stays off.
-  * The **speaker button** (always shown, left of Play) toggles it both ways, like the
-    game's own key binding. Muted by hand = stays muted after Stop.
-  * Every change shows the game's own centre-screen "Music Enabled/Disabled"
-    (`ActionStatus`), no chat line. `CVAR_UPDATE` keeps the icon in sync with other toggles.
-  * Safety net: anything Minstrel muted (`db.mutedByUs`) comes back on at
-    `PLAYER_LOGOUT` (also /reload) and at next login after a crash.
+- **Plays on the Music channel, changes almost nothing.** Songs play with `PlayMusic`, which
+  replaces the zone music (owner-tested); Stop hands it back. The only settings touched: the
+  speaker slider IS the game's Music volume, and if Music is switched off at Play it's
+  switched on and back off when playback ends (`db.musicOnByUs`, also at logout and next
+  login). Never Dialog, SFX, Ambience, Master or Loop Music.
 - A true "now playing" is impossible: WoW gives addons no way to see which track the
   game picked. The addon shows the *possible* tracks for the area.
 - Titles keep **Blizzard's file-name wording**, just tidied (see "Titles" below).
   Don't invent names, composers or soundtrack titles.
 - Small, classic-looking UI (gold dropdown arrows, red buttons, tooltip borders).
 - The owner is not a programmer: explain in plain words, give exact commands.
+- **Git (owner's request, Dec 4 2026):** the repo is github.com/dmang93/Minstrel (public, MIT,
+  commits as `dmang93` with the no-reply email). After each batch of working changes, remind
+  the owner to commit and push, with the commands. Whenever giving git commands, add a short
+  "what this does" for each one: the owner is learning git.
 
 ## Game and API facts
 
@@ -396,6 +392,17 @@ Sections: Window (show mini player, lock, Reset position), Music (day/night hour
 with -/+, Radio mode), Other (login message, developer mode). Window and slash commands
 call the same `Set...` functions, so they always agree; `UpdateSettings()` refreshes the
 window after any change.
+
+## Pre-release pass (Dec 4, 2026)
+Fixed: (1) PLAYER_LOGOUT now StopMusic()s Minstrel's song, so it can't outlive a /reload with
+no way to stop it. (2) The player switching Music off mid-song (Ctrl+M / options) now stops
+playback instead of the next song switching Music back on: `expectMusic` marks Minstrel's own
+switch changes, `lastMusicOn` notices the player's. (3) Custom names: `/minst rename <fileID>
+<name>` saves to `db.titles` (kept through updates); Titles.lua is now for the author's shipped
+fixes only. (4) Dev `/minst stop` also stops Shuffle. (5) Track box hover with nothing chosen
+explains itself. Wording: help rewritten in short lines; day/night tooltips, login-tips text
+and README FAQ/commands brought up to date.
+Still to check in game: whether PlayMusic survives loading screens (portals, instances).
 
 ## Review pass (Dec 3, 2026)
 Fixed: Radio mode resumed after /reload without muting (zone music + radio together);

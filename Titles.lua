@@ -1,7 +1,7 @@
--- Minstrel: your own track titles.
--- Anything you put here replaces the built-in title for that track, and is
--- never overwritten when Data.lua is rebuilt. Hover a track in game to see
--- its file ID (the number in brackets), then add a line like:
+-- Minstrel: title fixes that ship with the addon (the author's, not players').
+-- They replace the built-in title for a track and survive Data.lua rebuilds.
+-- Players: this file is replaced by every update. Use /minst rename in game
+-- instead; those names are saved with your settings and kept.
 --
 --   [8181037] = "Orgrimmar (Main Theme)",
 

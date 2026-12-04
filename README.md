@@ -59,7 +59,8 @@ Type `/minst` (or `/minstrel`) for the full list.
 | `/minst lock` | Lock or unlock the window |
 | `/minst reset` | Move the window back to the middle of the screen |
 | `/minst day 6 18` | When day and night music start (server time) |
-| `/minst loginhelp` | Turn the login message on or off |
+| `/minst rename <fileID> <name>` | Give a track your own name |
+| `/minst loginhelp` | Turn the login tips on or off |
 
 ---
 
@@ -78,7 +79,7 @@ Only the Music ones. The speaker's slider is your Music volume, the same setting
 It's built for WoW Forever and uses Forever's music data. It won't show the right music anywhere else.
 
 **Can I rename a track?**
-Yes. Add a line to `Titles.lua` in the addon folder with the file ID (hover a track to see it) and your title. Your titles stay put when the addon updates.
+Yes. Hover the track to see its file ID, then type `/minst rename <fileID> <your name>`, for example `/minst rename 53200 Orgrimmar Main Theme`. Your names are saved with your settings, so updates won't touch them. Leave the name out to go back to the original.
 
 ---
 
