@@ -1332,10 +1332,9 @@ local function CreateUI()
   -- Top line: a muted green "Minstrel ·" label, then the place name.
   -- The addon's icon (the lute, as in the AddOns list), then the label.
   local icon = frame:CreateTexture(nil, "ARTWORK")
-  icon:SetSize(14, 14)
-  icon:SetPoint("LEFT", frame, "TOPLEFT", 10, -15)
-  icon:SetTexture("Interface\\AddOns\\Minstrel\\Media\\Lute")
-  icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)   -- trim the icon's built-in border
+  icon:SetSize(18, 18)
+  icon:SetPoint("LEFT", frame, "TOPLEFT", 8, -15)
+  icon:SetTexture("Interface\\AddOns\\Minstrel\\Media\\Lute")   -- already cropped to the lute
   local header = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   header:SetPoint("LEFT", icon, "RIGHT", 4, 0)
   header:SetText(LABEL_GREEN .. "Minstrel \194\183|r")   -- \194\183 = the middle dot

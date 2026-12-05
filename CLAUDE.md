@@ -409,12 +409,54 @@ with -/+, Radio mode), Other (login message, developer mode). Window and slash c
 call the same `Set...` functions, so they always agree; `UpdateSettings()` refreshes the
 window after any change.
 
-## Planned for 0.2.0: Favorites (owner, Dec 4)
-No second dropdown. A star on each track row in the track list toggles it (any zone, also
-while browsing). "Favorites" sits at the top of the zone list like a zone: the track box lists
-the starred tracks, Shuffle plays only them and does NOT follow area changes; the return
-button goes back to following your location. Saved in MinstrelDB (shared across characters
-unless the owner decides otherwise). Build it on a git branch.
+## Planned for 0.2.0: Favorites (owner, Dec 4; design updated 1:37 AM Dec 4)
+In the TRACK dropdown: a "Favorites" row directly below the "Shuffle" row at the top, and a
+star on the RIGHT side of each track row to add/remove it (any zone, also while browsing).
+Open questions for the owner: favorites shared across characters or per character? Does
+Shuffle on Favorites keep playing across area changes (likely yes)? The owner made a gold star
+icon (WoWDev\icons\square-game-icon-for--favorite---...png) that could be used for it.
+Build it on a git branch.
+
+## Dec 4 afternoon changes (owner-tested unless marked)
+- **Zone list:** sorted ignoring a leading "The" (`SortName`). Zones open to "Whole zone" first,
+  subzones folded under "+ Subzones (N)" (auto-open when you stand in one). Only the zone name
+  text is clickable (hit rect shrinks to the text); the rest of the title bar drags.
+- **Name matching (`Simple`/`Similar`):** exact name first, then ignoring case, leading "The",
+  spaces, punctuation (checked: no two data names collide). If the zone is still unknown,
+  `FindZone`: the subzone name among all zones' subzones, then the player's map chain
+  (`C_Map.GetBestMapForUnit` + parents). Reason: in a cave the game reports the building
+  (WMO root) name as the zone: `/minst where` at Wailing Caverns entrance gave Zone "The
+  Wailing Caverns", Subzone "Wailing Caverns", map 1414 (Kalimdor). 236 named open-world
+  WMOs could do this; unconfirmed beyond Wailing Caverns (ask the owner to check a mine).
+- **Dungeons are ONE list, no subzones (owner):** `DATA.dungeons` (classic instance maps,
+  map ID 2-999 minus NOT_DUNGEONS Westfall/The Great Sea) + `db.dungeons` learnt in game
+  (IsInInstance) for Forever's 2000+ maps. `Combined(zone)` = all entries (entrance excluded:
+  the "" entry when a "Dungeon" entry exists, and `DATA.entrance` subzones), max
+  DUNGEON_LIST_MAX 25 tracks (Naxxramas 27 keeps its wings). Browse key `ALL`. Inside an
+  instance Lookup returns the combined list. Zone list: dungeon without entrance plays
+  directly on click; with entrance a page "Whole dungeon" / "Entrance".
+- **Wailing Caverns:** entrance cave = Cursed Land 4-6 (by ear: "same as Alterac Valley");
+  inside = Zone-Desert + Dreamer's Rock Moment-WarriorTerrace (MANUAL_ROOMS); title shows
+  "(Entrance)" outside the instance.
+- **Shadowfang Keep:** castle outside (WMO 650) = Evil Forest ("" entry); instance (WMO 689)
+  = Zone-Mystery ("Dungeon") + "Battle rooms" Battle 1/2/4 (MANUAL_FILES): courtyard and
+  Commander Springvale's room = Battle 2, both by ear. Old "Shadowfang Keep" subzone dropped.
+- **Darkmoon Faire:** zone entry with 8181339 (Forever theme) + 53257 ("Darkmoon Faire
+  (Classic)", Titles.lua). `DATA.promote`: walking into a subzone named "Darkmoon Faire"
+  shows it as its own zone (owner). darkmoonfaire_1/3/4 left out (not in Forever's kits).
+  Untested: the subzone name at the Faire.
+- **Fades + Shuffle settle:** see the playback note at the top.
+- **Track list:** green "(playing)" removed; the box says "Now playing:" (owner's wording).
+- **Settings:** gray note under the day/night hours. Owner's tooltip wording edits kept.
+- **Icons:** in game = owner's lute, `Media\Lute.tga` (64x64 32-bit TGA, from the owner's
+  generated PNG), in the .toc IconTexture and the title-bar icon. CurseForge logo =
+  WoWDev\icons\Minstrel_logo_512.png (CurseForge needs original art, >= 400x400 PNG; the
+  game's drum icon can't be used there). Owner prefers the game's own play/stop/next buttons.
+- **To check in game:** a mine's `/minst where`, the fades, the Faire, PlayMusic across
+  loading screens. Open-world entries still unconfirmed: Ironforge and Undercity main music,
+  Stormwind Valley of Heroes, Silverwind Refuge, Frostmane Hold, Shadowvale, Uther's Tomb,
+  Azshara (Haldarr Encampment, Hetaera's Clutch, Temple of Zin-Malor), Riverglades abbey
+  rooms, Zephras Isle (Sanctum of Storms, Windshaper Lodge).
 
 ## Pre-release pass (Dec 4, 2026)
 Fixed: (1) PLAYER_LOGOUT now StopMusic()s Minstrel's song, so it can't outlive a /reload with
