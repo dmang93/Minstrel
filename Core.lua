@@ -5,6 +5,21 @@
 
 local ADDON = ...
 local DATA = Minstrel_Data or { zones = {}, names = {}, files = {}, versions = {}, rooms = {} }
+
+-- Data.lua writes a place's track list once when day and night are the same
+-- (most places); a missing night list means "same as day". Filled in once here
+-- so the rest of the code can always read both.
+do
+  local function fill(e)
+    if type(e) ~= "table" then return end
+    if e.day and not e.night then e.night = e.day end
+    if e.inside and e.inside.day and not e.inside.night then e.inside.night = e.inside.day end
+  end
+  for _, subs in pairs(DATA.zones) do
+    for _, e in pairs(subs) do fill(e) end
+  end
+  for _, e in pairs(DATA.rooms or {}) do fill(e) end
+end
 DATA.rooms = DATA.rooms or {}
 DATA.files = DATA.files or {}
 DATA.versions = DATA.versions or {}
@@ -19,9 +34,12 @@ local defaults = {
   unmuteVolume = 0.8, -- Music volume to go back to when the speaker is clicked again
   titles = {},        -- the player's own track names (/minst rename), kept through updates
   dungeons = {},      -- zones seen to be inside an instance (Forever's newer dungeons)
+  favorites = {},     -- starred tracks (file IDs, in the order they were added); account-wide
   dayStart = 6,       -- server hour day music starts (approximate)
   nightStart = 18,    -- server hour night music starts (approximate)
   point = { "CENTER", "UIParent", "CENTER", 0, 200 },
+  minimapHide = false, -- hide the minimap button
+  minimapAngle = 225,  -- where the minimap button sits on the minimap's edge (degrees)
 }
 
 local db
@@ -62,6 +80,7 @@ local function ShowHelp()
     "  /minst show - show or hide the window (now " .. (db.shown and "shown" or "hidden") .. ")",
     "  /minst lock - lock or unlock dragging the window (now " .. (db.locked and "locked" or "unlocked") .. ")",
     "  /minst reset - move the window back to the center of the screen",
+    "  /minst minimap - show or hide the minimap button (now " .. OnOff(not db.minimapHide) .. ")",
     "  /minst day <start> <night> - set day/night hours, e.g. /minst day 6 18",
     "  /minst rename <fileID> <name> - give a track your own name (leave the name out to undo)",
     "  /minst loginhelp - the two tips in chat when you log in (now " .. OnOff(db.loginHelp) .. ")",
@@ -238,6 +257,25 @@ local function Combined(zone)
   return out
 end
 
+-- Favorites: tracks the player starred, from any zone. Browsed like a zone
+-- (browse key FAV, shown as "Favorites"); Shuffle there plays only them, at
+-- any time of day, and doesn't follow area changes.
+local FAV = "\001fav"
+local STAR = "Interface\\AddOns\\Minstrel\\Media\\Star"
+
+local function IsFavorite(fileID)
+  for _, id in ipairs(db.favorites) do
+    if id == fileID then return true end
+  end
+  return false
+end
+
+local function FavoritesEntry()
+  local list = {}
+  for _, id in ipairs(db.favorites) do list[#list + 1] = id end
+  return { day = list, night = list, anyTime = true, label = "Favorites" }
+end
+
 -- Returns zoneName, subName, entry, usedSubzoneEntry, isBrowsing.
 -- real = true ignores browsing and uses where the player is.
 local function Lookup(real)
@@ -245,6 +283,7 @@ local function Lookup(real)
   local browsing = (not real) and browseZone ~= nil
   if browsing then
     zone, sub = browseZone, browseSub or ""
+    if zone == FAV then return "Favorites", "", FavoritesEntry(), false, browsing end
   else
     zone, sub = GetZoneText() or "", GetSubZoneText() or ""
   end
@@ -267,6 +306,13 @@ local function Lookup(real)
     if not zdata then
       local key = FindZone(sub)
       if key then zone, zdata = key, DATA.zones[key] end
+    end
+    -- Subzones the game files under another zone: Dalaran's shops and districts
+    -- are under Alterac Mountains, but Dalaran is its own zone here.
+    local rd = DATA.redirect and DATA.redirect[zone]
+    if rd and sub ~= "" and DATA.zones[rd.to] then
+      local key = rd.subzones[sub] and sub or Similar(rd.subzones, sub)
+      if key then zone, zdata, sub = rd.to, DATA.zones[rd.to], key end
     end
     if zdata and sub ~= "" and not zdata[sub] then
       sub = Similar(zdata, sub) or sub
@@ -324,6 +370,38 @@ local function SameList(a, b)
 end
 
 -- Builds the track list: headers and tracks, in order.
+-- Name order with natural numbering: "Forest 2" before "Forest 10".
+local function NaturalLess(a, b)
+  local x, y = a:lower(), b:lower()
+  local i, j = 1, 1
+  while i <= #x and j <= #y do
+    local nx = x:match("^%d+", i)
+    local ny = y:match("^%d+", j)
+    if nx and ny then
+      local vx, vy = tonumber(nx), tonumber(ny)
+      if vx ~= vy then return vx < vy end
+      i, j = i + #nx, j + #ny
+    else
+      local cx, cy = x:sub(i, i), y:sub(j, j)
+      if cx ~= cy then return cx < cy end
+      i, j = i + 1, j + 1
+    end
+  end
+  if #x - i ~= #y - j then return #x - i < #y - j end
+  return a < b
+end
+
+local function SortedTracks(tracks)
+  local copy = {}
+  for k, id in ipairs(tracks) do copy[k] = id end
+  table.sort(copy, function(a, b)
+    local na, nb = TrackName(a), TrackName(b)
+    if na ~= nb then return NaturalLess(na, nb) end
+    return a < b
+  end)
+  return copy
+end
+
 local function BuildTrackItems(entry)
   local items = {}
   if not entry then return items end
@@ -331,9 +409,11 @@ local function BuildTrackItems(entry)
 
   local function add(label, tracks, active)
     if not tracks or #tracks == 0 then return end
+    -- Name order (1, 2, ... 10), except Favorites: the order they were starred.
+    if not entry.anyTime then tracks = SortedTracks(tracks) end
     items[#items + 1] = { header = label .. " (" .. #tracks .. ")", active = active }
     for _, id in ipairs(tracks) do
-      items[#items + 1] = { fileID = id, section = label, active = active }
+      items[#items + 1] = { fileID = id, section = label, active = active, anyTime = entry.anyTime }
     end
   end
 
@@ -350,7 +430,7 @@ local function BuildTrackItems(entry)
     addDayNight("Outside", entry.day, entry.night)
     addDayNight("Inside", entry.inside.day, entry.inside.night)
   else
-    addDayNight(nil, entry.day, entry.night)
+    addDayNight(entry.label, entry.day, entry.night)
   end
   add("Intro", entry.intro, false)
 
@@ -390,7 +470,7 @@ local function Candidates(items)
   local fits = {}
   for _, it in ipairs(list) do
     local tod = TIME_OF_DAY[it.fileID]
-    if not tod or tod == now then fits[#fits + 1] = it end
+    if not tod or tod == now or it.anyTime then fits[#fits + 1] = it end
   end
   if #fits > 0 then list = fits end
   if #list == 0 then   -- only an intro here: use whatever there is
@@ -476,13 +556,19 @@ local nowPlaying   -- the song PlayMusic is playing (nil = the game's own music)
 -- player's volume is kept in db.fadeVolume meanwhile, so a /reload or crash
 -- mid-fade puts it back (logout, and the next login).
 local FADE_OUT, FADE_IN = 1.2, 2.0   -- seconds
+-- After a switch the game itself crossfades for a few seconds: the old song keeps
+-- playing, fading out, under the new one (measured from the owner's recording,
+-- Dec 4: about 2.6 s). Fading back in at once brought the old song's tail back
+-- up, so the volume stays down this long before the fade-in.
+local FADE_HOLD = 3.0
 local FADE_FLOOR = 0.01              -- bottom of a fade: inaudible, but not 0 (0 may stop the music)
 local fader = CreateFrame("Frame")
-local fadePhase                      -- nil, "out" or "in"
+local fadePhase                      -- nil, "out", "hold" or "in"
 local fadeElapsed, fadeFrom = 0, 0
 local fadePending                    -- the switch to make at the bottom (latest request wins)
 local fadeSetValues = {}             -- volumes Minstrel set during this fade (to tell the player's own change apart)
 local songEnded                      -- the song just played to its end: nothing to fade out
+local noHold                         -- Music was off before this song: no old song to wait out
 
 local function SetRawVolume(v)
   local text = string.format("%.3f", v)
@@ -496,6 +582,7 @@ local function Ease(p) return 0.5 - 0.5 * math.cos(math.min(1, p) * math.pi) end
 -- End the fade now: make any pending switch and put the player's volume back.
 local function FadeFinish()
   fader:SetScript("OnUpdate", nil)
+  noHold = nil
   local pending = fadePending
   fadePhase, fadePending = nil, nil
   if pending then pending() end
@@ -507,8 +594,14 @@ local function FadeFinish()
   wipe(fadeSetValues)
 end
 
+local FADE_STEP = 1 / 30        -- volume steps per second: smooth, without a change every frame
+local fadeLastStep = 0
+
 local function FadeOnUpdate(_, elapsed)
   fadeElapsed = fadeElapsed + elapsed
+  local length = (fadePhase == "out" and FADE_OUT) or (fadePhase == "hold" and FADE_HOLD) or FADE_IN
+  if fadeElapsed < length and fadeElapsed - fadeLastStep < FADE_STEP then return end
+  fadeLastStep = fadeElapsed
   local target = db.fadeVolume or 1
   if fadePhase == "out" then
     local p = fadeElapsed / FADE_OUT
@@ -519,8 +612,11 @@ local function FadeOnUpdate(_, elapsed)
       if pending then pending() end
       -- Music switched off (playback ended where Minstrel had switched it on): no fade-in.
       if GetCVar("Sound_EnableMusic") == "0" then FadeFinish() return end
-      fadePhase, fadeElapsed = "in", 0
+      fadePhase, fadeElapsed, fadeLastStep = noHold and "in" or "hold", 0, 0   -- let the game's own crossfade finish
+      noHold = nil
     end
+  elseif fadePhase == "hold" then
+    if fadeElapsed >= FADE_HOLD then fadePhase, fadeElapsed, fadeLastStep = "in", 0, 0 end
   elseif fadePhase == "in" then
     local p = fadeElapsed / FADE_IN
     SetRawVolume(FADE_FLOOR + (target - FADE_FLOOR) * Ease(p))
@@ -538,6 +634,13 @@ local function FadeSwitch(switch)
     end
     db.fadeVolume = current
   end
+  if fadePhase == "hold" then
+    -- Already silent, waiting out the game's crossfade: switch now and wait again.
+    fadePending = nil
+    switch()
+    fadeElapsed, fadeLastStep = 0, 0
+    return
+  end
   fadePending = switch
   if songEnded then
     -- The song ended on its own (PlayMusic would start it over): switch at once
@@ -548,7 +651,7 @@ local function FadeSwitch(switch)
   elseif fadePhase ~= "out" then
     -- Start (or turn a fade-in back) down from where the volume is now.
     fadeFrom = current
-    fadeElapsed = 0
+    fadeElapsed, fadeLastStep = 0, 0
     fadePhase = "out"
   end
   fader:SetScript("OnUpdate", FadeOnUpdate)
@@ -561,8 +664,21 @@ local function FadeTakeVolume(v)
   FadeFinish()
 end
 
+-- Developer mode: one chat line whenever Minstrel starts or stops a song,
+-- with the reason (set with Why() just before), to track down playback bugs.
+local songReason
+local function Why(reason) songReason = reason end
+local function SongLog(what)
+  local reason = songReason
+  songReason = nil
+  if not (db and db.dev) then return end
+  print(GREEN .. "Minstrel|r |cffff9933[dev]|r " .. WHITE .. what .. "|r"
+    .. (reason and ("  |cff999999(" .. reason .. ")|r") or ""))
+end
+
 -- Play a song in place of the zone music.
 local function StartMusic(fileID)
+  SongLog("Playing: " .. TrackName(fileID))
   nowPlaying = fileID
   if not GameMusicOn() then
     -- Music was off, so nothing to fade from: switch it on silently, start the
@@ -572,6 +688,7 @@ local function StartMusic(fileID)
     SetRawVolume(FADE_FLOOR)
     SetGameMusic(true)
     songEnded = true
+    noHold = true
   end
   FadeSwitch(function() PlayMusic(fileID) end)
 end
@@ -579,6 +696,7 @@ end
 -- Give the music back to the game (and switch Music off again if Play switched it on).
 local function EndMusic()
   local wasPlaying = nowPlaying
+  if wasPlaying then SongLog("Stopped " .. TrackName(wasPlaying) .. "; the game's own music is back") else songReason = nil end
   nowPlaying = nil
   local function switch()
     if wasPlaying or fadePhase then StopMusic() end
@@ -664,6 +782,7 @@ local function ShowFileTip(fileID)
 end
 
 local ToggleSettings            -- the settings window; defined near the end
+local CreateMinimapButton       -- defined with the settings
 
 ---------------------------------------------------------------------------
 -- Random play (internally "radio"). The game never tells addons which zone
@@ -676,15 +795,38 @@ local shuffling = false        -- random play is on (until Stop); not saved
 local radioFile                -- the song random play is playing
 local radioPickedAt            -- "zone|subzone" where a track was picked by hand from the list
 
--- The tracks random play picks from: the zone the window is browsing, or
--- where the player is.
+-- Where Shuffle plays from: nil = where the player is (follows them around),
+-- or { zone, subzone } of the place it was started from (a browsed zone, or
+-- Favorites). Only Play, the Shuffle row or picking a track sets it; browsing
+-- other places never changes the music.
+local radioSource
+
+local function ViewSource()
+  return browseZone and { browseZone, browseSub or "" } or nil
+end
+
+local function SameSource(a, b)
+  if not a or not b then return a == b end
+  return a[1] == b[1] and a[2] == b[2]
+end
+
+local function SourceLookup()
+  if not radioSource then return Lookup(true) end
+  local bz, bs = browseZone, browseSub
+  browseZone, browseSub = radioSource[1], radioSource[2]
+  local zone, sub, entry, fromSub = Lookup()
+  browseZone, browseSub = bz, bs
+  return zone, sub, entry, fromSub
+end
+
+-- The tracks random play picks from (its source).
 local function RealCandidates()
-  local _, _, entry = Lookup()
+  local _, _, entry = SourceLookup()
   return Candidates(BuildTrackItems(entry))
 end
 
 local function RealKey()
-  if browseZone then return browseZone .. "|" .. (browseSub or "") end
+  if radioSource then return radioSource[1] .. "|" .. radioSource[2] end
   return (GetZoneText() or "") .. "|" .. (GetSubZoneText() or "")
 end
 
@@ -699,6 +841,7 @@ end
 local function RadioSongEnded(fileID)
   radioTimer = nil
   if not shuffling or radioFile ~= fileID then return end
+  Why("the song ended")
   songEnded = true
   radioPickedAt = nil      -- a hand-picked track has had its turn
   RadioNext()
@@ -727,6 +870,7 @@ RadioNext = function()
     end
   end
   if #pool == 0 then
+    if not songReason then Why("no music data here") end
     -- No music data here: the game plays its own music until there's something to play.
     CancelRadioTimer()
     radioFile = nil
@@ -746,6 +890,7 @@ local function RadioCheck()
   for _, it in ipairs(RealCandidates()) do
     if it.fileID == radioFile then return end
   end
+  Why("the song isn't in this place's list (area or time of day changed)")
   RadioNext()
 end
 
@@ -758,7 +903,7 @@ local checkedKey, settleTimer
 local function ScheduleRadioCheck()
   if not shuffling then checkedKey = nil return end
   local key = RealKey()
-  if key == checkedKey or browseZone then
+  if key == checkedKey or radioSource then
     checkedKey = key
     RadioCheck()
     return
@@ -774,7 +919,9 @@ local function ScheduleRadioCheck()
 end
 
 local function RadioStart()
+  if not songReason then Why("Shuffle started") end
   shuffling = true
+  radioSource = ViewSource()        -- play from what the window is showing
   checkedKey = RealKey()
   radioFile = nil
   StopSample(true)
@@ -782,7 +929,9 @@ local function RadioStart()
 end
 
 local function RadioStop()
+  if not songReason then Why("Stop") end
   shuffling = false
+  radioSource = nil
   CancelRadioTimer()
   radioFile = nil
   selectedFile, selectedSection = nil, nil
@@ -852,7 +1001,8 @@ end
 
 local function UpdateDropdownText()
   if #trackItems == 0 then
-    dropdown.text:SetText("|cff888888No music data for this area|r")
+    dropdown.text:SetText(browseZone == FAV and "|cff888888No favorites yet: click the star next to a track|r"
+      or "|cff888888No music data for this area|r")
     dropdown.arrow:SetAlpha(0.35)
     return
   end
@@ -864,6 +1014,8 @@ local function UpdateDropdownText()
   end
   if shuffling and radioFile and selectedFile == radioFile then
     dropdown.text:SetText(LABEL_GREEN .. "Now playing:|r  " .. TrackName(radioFile))
+  elseif currentFile and selectedFile == currentFile then
+    dropdown.text:SetText(LABEL_GREEN .. "Now playing:|r  " .. TrackName(currentFile))
   elseif selectedFile and sections <= 1 then
     dropdown.text:SetText(TrackName(selectedFile))
   elseif selectedFile then
@@ -876,7 +1028,8 @@ local function UpdateDropdownText()
     end
   else
     local n = #Candidates(trackItems)
-    dropdown.text:SetText("|cffcccccc" .. n .. (n == 1 and " area track" or " area tracks") .. "|r")
+    local what = browseZone == FAV and (n == 1 and "favorite" or "favorites") or (n == 1 and "area track" or "area tracks")
+    dropdown.text:SetText("|cffcccccc" .. (n == 1 and ("1 " .. what) or ("Choose from " .. n .. " " .. what)) .. "|r")
   end
 end
 
@@ -893,17 +1046,45 @@ local function ItemText(item)
   return item.label
 end
 
+-- Leading rows marked "pinned" (Favorites, Back) stay put; the rest scrolls.
+local function PinnedCount()
+  local n = 0
+  while listItems[n + 1] and listItems[n + 1].pinned do n = n + 1 end
+  return n
+end
+
 local function RenderList()
   local total = #listItems
   local visible = math.min(total, MAX_VISIBLE)
+  local pinned = PinnedCount()
   listOffset = math.max(0, math.min(listOffset, total - visible))
   list:SetHeight(visible * ITEM_H + 12)
+  -- A faint line under the pinned rows.
+  list.divider:ClearAllPoints()
+  if pinned > 0 and pinned < visible then
+    list.divider:SetPoint("TOPLEFT", 10, -6 - pinned * ITEM_H)
+    list.divider:SetPoint("TOPRIGHT", -10, -6 - pinned * ITEM_H)
+    list.divider:Show()
+  else
+    list.divider:Hide()
+  end
   for i = 1, MAX_VISIBLE do
     local b = list.buttons[i]
-    local item = listItems[i + listOffset]
+    local item = listItems[(i <= pinned) and i or (i + listOffset)]
     if i <= visible and item then
       b.item = item
       b.text:SetText(ItemText(item))
+      -- A star on the right of every track row: grey = not a favorite, gold = favorite.
+      b.text:SetPoint("RIGHT", item.fileID and -22 or -4, 0)
+      if item.fileID then
+        local fav = IsFavorite(item.fileID)
+        b.star.fav = fav
+        b.star.tex:SetDesaturated(not fav)
+        b.star.tex:SetAlpha(fav and 1 or 0.45)
+        b.star:Show()
+      else
+        b.star:Hide()
+      end
       if item.header then
         b.text:SetPoint("LEFT", 6, 0)
         b:Disable()
@@ -917,12 +1098,37 @@ local function RenderList()
           b.check:SetShown(item.checked == true)
         end
       end
+      -- A row with its own icon (Favorites) shows it in the checkmark column.
+      if item.icon then
+        b.icon:SetTexture(item.icon)
+        b.icon:SetAlpha(item.checked and 1 or 0.85)
+        b.icon:Show()
+        b.check:Hide()
+      else
+        b.icon:Hide()
+      end
       b:Show()
     else
       b:Hide()
     end
   end
   list.more:SetShown(total > visible)
+end
+
+-- Star or unstar a track. Removing the song Shuffle is playing in Favorites
+-- lets it finish rather than cutting it.
+local function ToggleFavorite(fileID)
+  local favs = db.favorites
+  for i, id in ipairs(favs) do
+    if id == fileID then
+      table.remove(favs, i)
+      if shuffling and radioFile == fileID and radioSource and radioSource[1] == FAV then radioPickedAt = RealKey() end
+      Minstrel_Refresh()
+      return
+    end
+  end
+  favs[#favs + 1] = fileID
+  Minstrel_Refresh()
 end
 
 local function OpenList(newItems, mode)
@@ -935,15 +1141,16 @@ local function OpenList(newItems, mode)
       or (it.fileID and TrackName(it.fileID))
       or it.label
     list.measure:SetText(text)
-    widest = math.max(widest, list.measure:GetUnboundedStringWidth() + (it.header and 6 or 24))
+    widest = math.max(widest, list.measure:GetUnboundedStringWidth() + (it.header and 6 or 24) + (it.fileID and 20 or 0))
   end
   list:SetWidth(math.min(math.max(WIDTH - 16, widest + 20), UIParent:GetWidth() - 20))
   -- Open with the checked line in view.
   listOffset = 0
+  local pinned = PinnedCount()
   for i, it in ipairs(listItems) do
     local checked = it.checked or (it.fileID and it.fileID == selectedFile and it.section == selectedSection)
-    if checked then
-      listOffset = math.max(0, i - math.floor(MAX_VISIBLE / 2))
+    if checked and i > pinned then
+      listOffset = math.max(0, (i - pinned) - math.floor((MAX_VISIBLE - pinned) / 2))
       break
     end
   end
@@ -957,11 +1164,18 @@ local function TrackListItems()
   local n = #Candidates(trackItems)
   local items = {
     {
-      label = "|cffffd100Shuffle|r  |cff999999(" .. n .. (n == 1 and " area track)" or " area tracks)") .. "|r",
-      checked = (selectedFile == nil or shuffling),
+      label = "|cffffd100Shuffle|r  |cff999999(" .. n .. (browseZone == FAV and (n == 1 and " favorite)" or " favorites)")
+        or (n == 1 and " area track)" or " area tracks)")) .. "|r",
+      checked = (shuffling and SameSource(radioSource, ViewSource())) or (not shuffling and selectedFile == nil),
       onClick = function()
-        if shuffling then
-          RadioNext()                       -- already on random: next song
+        Why("Shuffle row in the list")
+        if shuffling and SameSource(radioSource, ViewSource()) then
+          RadioNext()                       -- already shuffling this list: next song
+        elseif shuffling then
+          radioSource = ViewSource()        -- shuffling elsewhere: shuffle this list instead
+          checkedKey = RealKey()
+          radioPickedAt = nil
+          RadioNext()
         elseif currentFile then
           RadioStart()                      -- listening to one track: switch to random play
         else
@@ -989,6 +1203,16 @@ end
 
 local OpenZoneList -- defined below
 
+-- After choosing a place: picked from the open zone list, the list stays open
+-- and switches to that place's tracks (no need to open it again). Chosen with
+-- the list closed (title-bar star, return button), it stays closed.
+local function ShowPicked()
+  local fromList = list:IsShown() and listMode == "zones"
+  list:Hide()
+  Minstrel_Refresh()
+  if fromList and #trackItems > 0 then OpenList(TrackListItems(), "tracks") end
+end
+
 local function Browse(zone, sub)
   local realZone, realSub = GetZoneText() or "", GetSubZoneText() or ""
   if zone == realZone and (sub == "" or sub == realSub) and (sub ~= "" or realSub == "" or not (DATA.zones[zone] or {})[realSub]) then
@@ -996,14 +1220,12 @@ local function Browse(zone, sub)
   else
     browseZone, browseSub = zone, sub
   end
-  list:Hide()
-  Minstrel_Refresh()
+  ShowPicked()
 end
 
 local function ReturnHere()
   browseZone, browseSub = nil, nil
-  list:Hide()
-  Minstrel_Refresh()
+  ShowPicked()
 end
 
 -- One zone: "Whole zone" (its main music) first, then its subzones folded
@@ -1072,8 +1294,17 @@ OpenZoneList = function(keepOpen)
   end
   local shownZone = Lookup()
   local items = {}
+  -- Favorites always on the top row.
+  local nFav = #db.favorites
+  items[#items + 1] = {
+    label = "|cffffd100Favorites|r |cff999999(" .. nFav .. ")|r",
+    icon = STAR,
+    checked = (browseZone == FAV),
+    onClick = function() Browse(FAV, "") end,
+    pinned = true,
+  }
   if browseZone then
-    items[#items + 1] = { label = GREEN .. "Back to where I am|r", onClick = ReturnHere }
+    items[#items + 1] = { label = GREEN .. "Back to where I am|r", onClick = ReturnHere, pinned = true }
   end
   items[#items + 1] = { header = "Zones" }
   for _, zone in ipairs(SortedKeys(DATA.zones)) do
@@ -1134,7 +1365,7 @@ function Minstrel_Refresh()
     if it.fileID and it.fileID == selectedFile and it.section == selectedSection then keep = true break end
   end
   -- The track playing stays selected even where it isn't in the list, so Stop still works.
-  if not keep and not (currentFile and currentFile == selectedFile) then
+  if not keep and not ((currentFile and currentFile == selectedFile) or (shuffling and radioFile and radioFile == selectedFile)) then
     selectedFile, selectedSection = nil, nil
   end
 
@@ -1280,6 +1511,7 @@ end
 
 -- A sample finished by itself: show Play again and bring the in-game music back.
 SampleEnded = function()
+  Why("the song ended")
   songEnded = true
   StopSample()
   songEnded = nil
@@ -1291,6 +1523,7 @@ end
 -- Next button: random play -> another random song; a chosen track -> the next
 -- track in the list (wrapping round), played; nothing chosen -> start random play.
 local function NextTrack()
+  Why("Next")
   if shuffling then
     RadioNext()
     return
@@ -1310,6 +1543,59 @@ local function NextTrack()
   local nxt = tracks[((at or 0) % #tracks) + 1]
   selectedFile, selectedSection = nxt.fileID, nxt.section
   PlaySample(selectedFile)
+end
+
+-- The Play/Stop button (outside CreateUI for the same 60-variable limit).
+local function PressPlay(self, button)
+  if button == "RightButton" then
+    -- Next random song (starts random play if it isn't on).
+    Why("right-click on Play")
+    if shuffling then RadioNext() else RadioStart() end
+    Minstrel_Refresh()
+    if GameTooltip:IsOwned(self) then ShowPlayTip(self) end
+    return
+  end
+  Why(shuffling and "Stop pressed" or IsPlayingSelected() and "Stop pressed" or "Play pressed")
+  if shuffling then
+    RadioStop()
+  elseif IsPlayingSelected() then
+    StopSample()
+  elseif selectedFile then
+    PlaySample(selectedFile)
+  else
+    RadioStart()
+  end
+  songReason = nil
+  UpdateDropdownText()
+  UpdatePlayButton()
+  if list:IsShown() then RenderList() end
+end
+
+-- A row of the open list was clicked. Kept outside CreateUI on purpose: WoW's
+-- Lua allows a function at most 60 outside variables, and CreateUI is close.
+local function PickListItem(it)
+  if not it then return end
+  if it.onClick then
+    it.onClick()
+  elseif it.fileID then
+    Why("picked from the list")
+    if shuffling then
+      radioSource = ViewSource()         -- Shuffle continues from this list
+      checkedKey = RealKey()
+      RadioPlay(it.fileID, it.section)   -- random play switches to the chosen track
+      radioPickedAt = RealKey()
+    elseif currentFile then
+      -- A single track is playing: switch straight to the chosen one.
+      selectedFile, selectedSection = it.fileID, it.section
+      PlaySample(it.fileID)
+    else
+      selectedFile, selectedSection = it.fileID, it.section   -- nothing playing: just choose it
+    end
+    songReason = nil
+    list:Hide()
+    UpdateDropdownText()
+    UpdatePlayButton()
+  end
 end
 
 local function CreateUI()
@@ -1335,11 +1621,9 @@ local function CreateUI()
   icon:SetSize(18, 18)
   icon:SetPoint("LEFT", frame, "TOPLEFT", 8, -15)
   icon:SetTexture("Interface\\AddOns\\Minstrel\\Media\\Lute")   -- already cropped to the lute
-  local header = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  header:SetPoint("LEFT", icon, "RIGHT", 4, 0)
-  header:SetText(LABEL_GREEN .. "Minstrel \194\183|r")   -- \194\183 = the middle dot
+  -- No "Minstrel" label: the title bar shows just the lute and the place name (owner, Dec 4).
 
-  -- Small close X, lined up above the play button (same right edge and centre).
+  -- Small close X, lined up above the speaker button (same right edge and centre).
   local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
   close:SetSize(20, 20)
   close:SetPoint("TOPRIGHT", -9, -5)
@@ -1394,7 +1678,7 @@ local function CreateUI()
   -- Zone name: click to browse other zones.
   local zoneButton = CreateFrame("Button", nil, frame)
   zoneButton:SetHeight(18)
-  zoneButton:SetPoint("LEFT", header, "RIGHT", 2, 0)
+  zoneButton:SetPoint("LEFT", icon, "RIGHT", 4, 0)
   zoneButton:SetPoint("RIGHT", hereButton, "LEFT", -2, 0)
   zoneButton:SetScript("OnClick", function() OpenZoneList() end)
   zoneButton:SetScript("OnEnter", function(self)
@@ -1461,37 +1745,22 @@ local function CreateUI()
   playButton:SetScript("OnEnter", ShowPlayTip)
   playButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
   playButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-  playButton:SetScript("OnClick", function(self, button)
-    if button == "RightButton" then
-      -- Next random song (starts random play if it isn't on).
-      if shuffling then RadioNext() else RadioStart() end
-      Minstrel_Refresh()
-      if GameTooltip:IsOwned(self) then ShowPlayTip(self) end
-      return
-    end
-    if shuffling then
-      RadioStop()
-    elseif IsPlayingSelected() then
-      StopSample()
-    elseif selectedFile then
-      PlaySample(selectedFile)
-    else
-      RadioStart()
-    end
-    UpdateDropdownText()
-    UpdatePlayButton()
-    if list:IsShown() then RenderList() end
-  end)
+  playButton:SetScript("OnClick", PressPlay)
 
   -- Track dropdown with the classic gold down-arrow button.
   dropdown = CreateFrame("Button", nil, frame, "BackdropTemplate")
   dropdown:SetHeight(22)
   dropdown:SetPoint("BOTTOMLEFT", 8, 8)
 
-  -- Speaker button, left of Play: turns the in-game music on or off.
+  -- Speaker button, at the right end: hover for the volume slider, click to mute.
+  -- Button order, left to right: track box, Play, Next, speaker.
   muteButton = IconBox(frame, 22)
-  muteButton:SetPoint("RIGHT", playButton, "LEFT", -4, 0)
-  dropdown:SetPoint("RIGHT", muteButton, "LEFT", -4, 0)
+  muteButton:SetPoint("BOTTOMRIGHT", -8, 8)
+  nextButton:ClearAllPoints()
+  nextButton:SetPoint("RIGHT", muteButton, "LEFT", -4, 0)
+  playButton:ClearAllPoints()
+  playButton:SetPoint("RIGHT", nextButton, "LEFT", -4, 0)
+  dropdown:SetPoint("RIGHT", playButton, "LEFT", -4, 0)
   -- Drawn in gold like the other icons: a small box plus a cone (a square with
   -- its left corners pinched), two sound waves when music is on, and a red
   -- slash (a thin square pushed into a diagonal) when it's off.
@@ -1692,29 +1961,44 @@ local function CreateUI()
     b.check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
     b.check:SetSize(16, 16)
     b.check:SetPoint("LEFT", 4, 0)
-    b:SetScript("OnClick", function(self)
-      local it = self.item
-      if not it then return end
-      if it.onClick then
-        it.onClick()
-      elseif it.fileID then
-        if shuffling then
-          RadioPlay(it.fileID, it.section)   -- random play switches to the chosen track
-          radioPickedAt = RealKey()
-        else
-          selectedFile, selectedSection = it.fileID, it.section
-        end
-        list:Hide()
-        UpdateDropdownText()
-        UpdatePlayButton()
-      end
-    end)
+    b.icon = b:CreateTexture(nil, "OVERLAY")
+    b.icon:SetSize(14, 14)
+    b.icon:SetPoint("LEFT", 5, 0)
+    b.icon:Hide()
+    b:SetScript("OnClick", function(self) PickListItem(self.item) end)
     b:SetScript("OnEnter", function(self)
       if self.item and self.item.fileID then ShowFileTip(self.item.fileID) end
     end)
     b:SetScript("OnLeave", HideFileTip)
+    -- The favorite star (its own button, so clicking it doesn't pick the track).
+    local star = CreateFrame("Button", nil, b)
+    star:SetSize(14, 14)
+    star:SetPoint("RIGHT", -4, 0)
+    star.tex = star:CreateTexture(nil, "ARTWORK")
+    star.tex:SetAllPoints()
+    star.tex:SetTexture(STAR)
+    star:SetScript("OnClick", function(self)
+      local it = b.item
+      if it and it.fileID then ToggleFavorite(it.fileID) end
+    end)
+    star:SetScript("OnEnter", function(self)
+      self.tex:SetAlpha(1)
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip:SetText(self.fav and "Remove from Favorites" or "Add to Favorites", 1, 1, 1)
+      GameTooltip:Show()
+    end)
+    star:SetScript("OnLeave", function(self)
+      self.tex:SetAlpha(self.fav and 1 or 0.45)
+      GameTooltip:Hide()
+    end)
+    star:Hide()
+    b.star = star
     list.buttons[i] = b
   end
+  list.divider = list:CreateTexture(nil, "ARTWORK")
+  list.divider:SetHeight(1)
+  list.divider:SetColorTexture(GOLD_R, GOLD_G, GOLD_B, 0.3)
+  list.divider:Hide()
   list.measure = list:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   list.measure:Hide()
   list.more = list:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -1802,7 +2086,11 @@ ev:SetScript("OnEvent", function(self, event, arg1, arg2)
     -- player's (Sound options): finish the fade at their volume.
     if fadePhase and name == "sound_musicvolume" then
       local v = tonumber(GetCVar("Sound_MusicVolume"))
-      if v and not fadeSetValues[string.format("%.3f", v)] then FadeTakeVolume(v) end
+      if v and not fadeSetValues[string.format("%.3f", v)] then
+        FadeTakeVolume(v)
+      else
+        return                                   -- one of the fade's own steps: nothing to redraw
+      end
     end
     local on = GameMusicOn()
     if on ~= lastMusicOn then
@@ -1813,6 +2101,7 @@ ev:SetScript("OnEvent", function(self, event, arg1, arg2)
         -- The player switched Music off mid-song (key binding or Sound options):
         -- respect it and stop, instead of switching it back on for the next song.
         db.musicOnByUs = false
+        Why("you switched the game's Music off")
         if shuffling then RadioStop() else StopSample() end
         UpdateDropdownText()
         UpdatePlayButton()
@@ -1848,6 +2137,7 @@ ev:SetScript("OnEvent", function(self, event, arg1, arg2)
     end
     lastMusicOn = GameMusicOn()
     CreateUI()
+    CreateMinimapButton()
     self:UnregisterEvent("ADDON_LOADED")
     self:RegisterEvent("PLAYER_ENTERING_WORLD")
     self:RegisterEvent("ZONE_CHANGED")
@@ -1916,6 +2206,89 @@ local function SetDev(v)
   UpdateSettings()
 end
 
+-- Minimap button: the lute on the minimap's edge. Left-click shows or hides the
+-- mini player, right-click opens the settings, drag it round the edge to move it.
+local LUTE = "Interface\\AddOns\\Minstrel\\Media\\Lute"
+local atan2 = math.atan2 or math.atan   -- WoW's Lua 5.1 has math.atan2
+local minimapButton
+
+local function PlaceMinimapButton()
+  local angle = math.rad(db.minimapAngle or 225)
+  local r = (Minimap:GetWidth() / 2) + 5
+  minimapButton:ClearAllPoints()
+  minimapButton:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * r, math.sin(angle) * r)
+end
+
+local function SetMinimapShown(v)
+  db.minimapHide = not v
+  if minimapButton then minimapButton:SetShown(v) end
+  UpdateSettings()
+end
+
+CreateMinimapButton = function()
+  if minimapButton or not Minimap then return end
+  local b = CreateFrame("Button", "MinstrelMinimapButton", Minimap)
+  minimapButton = b
+  b:SetSize(31, 31)
+  b:SetFrameStrata("MEDIUM")
+  b:SetFrameLevel(8)
+  b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  b:RegisterForDrag("LeftButton")
+  b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+  local bg = b:CreateTexture(nil, "BACKGROUND")
+  bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+  bg:SetSize(20, 20)
+  bg:SetPoint("TOPLEFT", 7, -5)
+  local icon = b:CreateTexture(nil, "ARTWORK")
+  icon:SetTexture(LUTE)
+  icon:SetSize(18, 18)
+  icon:SetPoint("TOPLEFT", 6, -6)
+  if b.CreateMaskTexture then   -- round the square icon to fit the ring
+    local mask = b:CreateMaskTexture()
+    mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    mask:SetAllPoints(icon)
+    icon:AddMaskTexture(mask)
+  end
+  local border = b:CreateTexture(nil, "OVERLAY")
+  border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+  border:SetSize(53, 53)
+  border:SetPoint("TOPLEFT")
+
+  b:SetScript("OnClick", function(_, button)
+    if button == "RightButton" then ToggleSettings() else SetWindowShown(not db.shown) end
+  end)
+  b:SetScript("OnDragStart", function(self)
+    self:SetScript("OnUpdate", function()
+      local mx, my = Minimap:GetCenter()
+      local scale = Minimap:GetEffectiveScale()
+      local cx, cy = GetCursorPosition()
+      db.minimapAngle = math.deg(atan2(cy / scale - my, cx / scale - mx))
+      PlaceMinimapButton()
+    end)
+  end)
+  b:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+  b:SetScript("OnEnter", function(self)
+    -- Like other minimap buttons: below the button (above it in the lower half of
+    -- the screen), growing away from the nearest screen edge.
+    local x, y = self:GetCenter()
+    local right = x and x > UIParent:GetWidth() / 2
+    local top = y and y > UIParent:GetHeight() / 2
+    GameTooltip:SetOwner(self, "ANCHOR_NONE")
+    GameTooltip:SetPoint((top and "TOP" or "BOTTOM") .. (right and "RIGHT" or "LEFT"), self,
+      (top and "BOTTOM" or "TOP") .. (right and "LEFT" or "RIGHT"))
+    GameTooltip:SetText(LABEL_GREEN .. "Minstrel|r")
+    if nowPlaying then GameTooltip:AddLine("Now playing: " .. TrackName(nowPlaying), 0.4, 0.8, 0.4) end
+    GameTooltip:AddLine("Left-click: Show / hide player", 1, 1, 1)
+    GameTooltip:AddLine("Drag: Move", 0.6, 0.6, 0.6)
+    GameTooltip:AddLine("Right-click: Settings", 1, 1, 1)
+    GameTooltip:Show()
+  end)
+  b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+  PlaceMinimapButton()
+  b:SetShown(not db.minimapHide)
+end
+
 local function CreateSettings()
   local f = CreateFrame("Frame", "MinstrelSettingsFrame", UIParent, "BackdropTemplate")
   f:SetSize(300, 330)
@@ -1970,34 +2343,11 @@ local function CreateSettings()
     y = y - 22
   end
 
-  -- "Label   [-] 6:00 [+]" for an hour of the day.
-  local function Hour(label, tip, get, set)
-    local t = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    t:SetPoint("TOPLEFT", 24, y - 2)
-    t:SetText(label)
-    local plus = IconBox(f, 18)
-    plus:SetPoint("TOPRIGHT", -18, y + 1)
-    local value = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    value:SetPoint("RIGHT", plus, "LEFT", -6, 0)
-    value:SetWidth(40)
-    local minus = IconBox(f, 18)
-    minus:SetPoint("RIGHT", value, "LEFT", -6, 0)
-    for _, b in ipairs({ minus, plus }) do
-      b.label = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-      b.label:SetPoint("CENTER", 0, 1)
-      Tip(b, tip)
-    end
-    minus.label:SetText("-")
-    plus.label:SetText("+")
-    minus:SetScript("OnClick", function() set((get() + 23) % 24) end)
-    plus:SetScript("OnClick", function() set((get() + 1) % 24) end)
-    refreshers[#refreshers + 1] = function() value:SetText(("%d:00"):format(get())) end
-    y = y - 24
-  end
-
   Section("Window")
   Check("Show the mini player", "Show or hide the small Minstrel window.\n/minst show",
     function() return db.shown end, SetWindowShown)
+  Check("Show the minimap button", "The lute on the minimap: left-click shows or hides the player, right-click opens these settings.\n/minst minimap",
+    function() return not db.minimapHide end, SetMinimapShown)
   Check("Lock its position", "Stop the window from being dragged.\n/minst lock",
     function() return db.locked end, SetLocked)
   local reset = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
@@ -2008,32 +2358,16 @@ local function CreateSettings()
   Tip(reset, "Move the window back to the middle of the screen.\n/minst reset")
   y = y - 32
 
-  Section("Music")
-  -- Day and night hours: the other one is moved along if they'd become equal.
-  Hour("Day music starts", "Server time. Shuffle plays day themes in the day and night themes at night.\n/minst day <start> <night>",
-    function() return db.dayStart end,
-    function(h) if h == db.nightStart then h = (h + 1) % 24 end SetHours(h, db.nightStart) end)
-  Hour("Night music starts", "Server time. Shuffle plays day themes in the day and night themes at night.\n/minst day <start> <night>",
-    function() return db.nightStart end,
-    function(h) if h == db.dayStart then h = (h + 1) % 24 end SetHours(db.dayStart, h) end)
-  local dayNote = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  dayNote:SetPoint("TOPLEFT", 22, y + 2)
-  dayNote:SetWidth(300 - 22 - 14)
-  dayNote:SetJustifyH("LEFT")
-  dayNote:SetText("Like the game, Shuffle plays day themes by day and night themes at night. You can still pick any track yourself.")
-  y = y - dayNote:GetStringHeight() - 10
-
-  Section("Other")
+  Section("Chat")
   Check("Message in chat at login", "Two short tips in chat when you log in.\n/minst loginhelp",
     function() return db.loginHelp end, SetLoginHelp)
-  Check("Developer mode", "Extra commands and chat lines for bug reports (/minst where).\n/minst dev",
-    function() return db.dev end, SetDev)
+  -- Day/night hours (/minst day) and developer mode (/minst dev) are commands only.
 
   local foot = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   foot:SetPoint("BOTTOMLEFT", 14, 12)
   foot:SetPoint("BOTTOMRIGHT", -14, 12)
   foot:SetJustifyH("LEFT")
-  foot:SetText("Every setting also works as a command. Type /minst for the list.")
+  foot:SetText("Every setting also works as a command, plus a few more. Type /minst for the list.")
 
   f:SetHeight(-y + 40)
   f.refresh = function() for _, r in ipairs(refreshers) do r() end end
@@ -2071,10 +2405,14 @@ SlashCmdList.MINSTREL = function(msg)
     ReturnHere()
   elseif cmd == "lock" then
     SetLocked(not db.locked)
+  elseif cmd == "minimap" then
+    SetMinimapShown(db.minimapHide)
+    Print("Minimap button " .. OnOff(not db.minimapHide) .. ".")
   elseif cmd == "loginhelp" then
     SetLoginHelp(not db.loginHelp)
     Print("Login message " .. OnOff(db.loginHelp) .. ".")
   elseif cmd == "stop" then
+    Why("/minst stop")
     if shuffling then RadioStop() else StopSample() end
     UpdateDropdownText()
     UpdatePlayButton()

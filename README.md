@@ -2,7 +2,7 @@
 
 **Ever wondered what that song was?**
 
-Minstrel is a pocket music player for WoW Forever, built from the game's own soundtrack. It knows the music for wherever you're standing, from the zone down to the subzone, cave or dungeon, and plays it for you with the song's name right there on screen.
+Minstrel is a pocket music player for WoW Forever, built from the game's own soundtrack. It knows the music for wherever you're standing, from the zone down to the subzone, cave or dungeon. 
 
 > **Select any track from the zone you're in or the rest of the world. Cycle through your favorite themes at your own pace, or let the radio play it on shuffle.**
 
@@ -12,16 +12,14 @@ No music files are included. Everything plays straight from the game's own files
 
 ## Features
 
-- **Know what's playing.** Press Play and Minstrel takes over the music for the area you're in. Every song comes with its name, so you're never left wondering.
-- **Radio on shuffle.** Minstrel picks this area's themes at random, the same way the game does, and keeps going: a new song when one ends, new music when you settle into a new area. Brushing past a subzone doesn't cut the song, and if the song fits the new spot it keeps playing. Day and night are kept apart, so at night you only hear night themes. It plays until you press Stop.
-- **Smooth fades.** Songs ease out and the next one eases in, instead of cutting.
-- **Your favorites, your pace.** Open the list and pick any track. Next steps to the one after it, so you can cycle through a zone's themes one by one.
-- **The whole world's soundtrack.** Click the zone name to browse the music of 111 zones and 340 tracks. Each zone's main music comes first, with its subzones and caves folded underneath. Stand in Orgrimmar and listen to Elwynn.
-- **Dungeons in one list.** Inside a dungeon you get all of its music together, boss rooms included, and Shuffle plays from all of it.
-- **The Darkmoon Faire.** Walk into the Faire and Minstrel switches to its music. You can also pick it from the zone list any time.
-- **Music volume at your fingertips.** Hover the speaker for a volume slider. It's the game's own Music volume, so it sets the built-in zone music too, without opening the Sound options. Click it to mute, mouse wheel to adjust.
-- **Real file names.** Hover a track to see the game file and its file ID. Handy for addon authors, video makers and anyone hunting down a song. Tracks made for Forever are tagged "New in Forever".
-- **Small and out of the way.** One little window you can drag anywhere and lock. Long names scroll instead of getting cut off.
+- **What's playing in my zone?** Every zone's songs are listed, simply press Play and Minstrel takes over the music for the area you're in. Every song comes with its name and game file name, so you can add it to your own collection.
+- **Radio/Shuffle** Minstrel picks the area's themes at random, the same way the game does, and keeps going: a new song when one ends, new music when you settle into a new area. Brushing past a subzone doesn't cut the song, and if the song fits the new spot it keeps playing. Day and night are kept apart, so at night you only hear night themes.
+- **Favorites** Favorite any track and shuffle through a list of zone favorites anywhere in your journey.
+- **The whole world's soundtrack** Click the zone name to browse the music of over 110 zones and 340 tracks. Each zone's main music comes first, with its subzones and caves folded underneath. Stand in Orgrimmar and listen to Elwynn.
+- **Dungeons** Inside a dungeon you get all of its music together, boss rooms included, and Shuffle plays from all of it.
+- **The Darkmoon Faire** Walk into the Faire and Minstrel switches to its music. You can also pick it from the zone list any time. More event tracks to come.
+- **Controls** Control the game's own music volume with a simple click of a button through the mini-player.
+- **Compact and versatile** The window fits seamlessly into the default UI and any custom UI, packed with buttons and features to musically enhance your journey.
 
 ---
 
@@ -32,8 +30,8 @@ Minstrel doesn't play over the top of the game's music. It plays through the gam
 Because it's the regular Music channel:
 
 - The volume is your normal Music volume. Minstrel's slider and the game's Music slider are the same setting.
-- NPC voices, boss yells and sound effects aren't touched.
-- If your Music is switched off, pressing Play switches it on so you can hear the song, and Stop switches it back off.
+- Press Stop and the game's own zone music fades back in.
+- If your game's Music audio is switched off, pressing Play switches it on so you can hear the song, and Stop switches it back off.
 
 ---
 
@@ -42,11 +40,13 @@ Because it's the regular Music channel:
 | Button | What it does |
 |---|---|
 | **Zone name** | Browse the music of any zone. While you're browsing, the return button next to it takes you back to where you are. |
-| **Track box** | Shows how many tracks can play here ("4 area tracks"), or "Now playing" and the song. Click it for the full list. |
-| **Speaker** | Hover for the Music volume slider. Click to mute or unmute. Mouse wheel changes the volume. |
+| **Track box** | Shows how many tracks can play here ("Choose from 4 area tracks"), or "Now playing" and the song. Click it for the full list. |
 | **Play / Stop** | Shuffles this area's music until you stop it, or plays the track you picked. "Shuffle" at the top of the track list does the same. |
 | **Next** | Next song. With a track picked, the next one in the list. |
+| **Speaker** | Hover for the Music volume slider. Click to mute or unmute. Mouse wheel changes the volume. |
+| **Star** | Click a track's star to add it to Favorites, at the top of the zone list. |
 | **Cogwheel** | Settings. |
+| **Minimap button** | The lute: left-click shows or hides the player, right-click opens settings, drag to move it. |
 
 ---
 
@@ -61,6 +61,7 @@ Type `/minst` (or `/minstrel`) for the full list.
 | `/minst show` | Show or hide the window |
 | `/minst lock` | Lock or unlock the window |
 | `/minst reset` | Move the window back to the middle of the screen |
+| `/minst minimap` | Show or hide the minimap button |
 | `/minst day 6 18` | When day and night music start (server time) |
 | `/minst rename <fileID> <name>` | Give a track your own name |
 | `/minst loginhelp` | Turn the login tips on or off |
@@ -69,7 +70,7 @@ Type `/minst` (or `/minstrel`) for the full list.
 
 ## FAQ
 
-**Why does it say "4 area tracks" instead of the song that's playing?**
+**Why does it say "Choose from 4 area tracks" instead of the song that's playing?**
 WoW doesn't tell addons which zone song it's playing, so nobody can show that. Minstrel shows the tracks the game can pick from in that spot, for the current time of day. If you want the actual song name, press Play and let Minstrel play the music itself.
 
 **Does it change my sound settings?**
