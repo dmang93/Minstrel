@@ -10,6 +10,23 @@ No music files are included. Everything plays straight from the game's own files
 
 ---
 
+## Download/Install
+
+**CurseForge App (easiest)**
+1. Open the CurseForge app and make sure your game version dropdown at the top is set to **WoW Forever** (not Retail or Classic Era).
+2. Search for **Minstrel** and click **Install**.
+3. In-game, type `/reload` or restart WoW.
+
+**Manual Install**
+1. Download the `.zip` file from the **Files** tab at the top of this page.
+2. Extract the **Minstrel** folder into your WoW Forever AddOns directory:
+   `World of Warcraft\_forever_\Interface\AddOns\`
+   *(Tip: In Battle.net, click the gear icon next to **Play** -> **Show in Explorer** to find your WoW folder quickly.)*
+3. Make sure the path looks like `...\Interface\AddOns\Minstrel\Minstrel.toc` (not a folder inside another folder).
+4. Restart WoW or type `/reload` in chat, and ensure **Minstrel** is enabled in your AddOns list.
+
+---
+
 ## Features
 
 - **What's playing in my zone?** Every zone's songs are listed, simply press Play and Minstrel takes over the music for the area you're in. Every song comes with its name and game file name, so you can add it to your own collection.
