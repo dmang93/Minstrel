@@ -6,4 +6,5 @@
 --   [8181037] = "Orgrimmar (Main Theme)",
 
 Minstrel_Titles = {
+  [53257] = "Darkmoon Faire (Classic)",
 }

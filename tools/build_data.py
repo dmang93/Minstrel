@@ -136,6 +136,7 @@ def main():
             "parent": num(r[ap_]),
             "zm": num(r[azm]),
             "intro": num(r[aint]) if aint else 0,
+            "map": num(r["ContinentID"]) if "ContinentID" in r else 0,
         }
 
     def top_zone(i):
@@ -359,6 +360,58 @@ def main():
             outside[(zname, "")] = m
             stats["manual"] = stats.get("manual", 0) + 1
 
+    # Rooms of old dungeons whose building has no area link (AreaTableID 0), so
+    # the steps above miss them. (zone, room) -> ZoneMusic set name. The room
+    # "Dungeon" is used by the addon anywhere inside the instance that has no
+    # entry of its own (the cave entrance outside keeps the zone's "" entry).
+    MANUAL_ROOMS = {
+        # Wailing Caverns instance building (WMO 1143): Zone-Desert, and
+        # Dreamer's Rock (Naralex) has its own piece. Outside cave is Cursed Land
+        # (confirmed by ear 2026-12-04: same as Alterac Valley).
+        ("Wailing Caverns", "Dungeon"): "Zone-Desert",
+        ("Wailing Caverns", "Dreamer's Rock"): "Moment-WarriorTerrace",
+        # Shadowfang Keep: the castle seen in Silverpine (WMO 650, area 236) is
+        # Evil Forest (the zone's "" entry); the instance building (WMO 689) is
+        # Zone-Mystery overall.
+        ("Shadowfang Keep", "Dungeon"): "Zone-Mystery",
+    }
+    for (zname, sname), setname in MANUAL_ROOMS.items():
+        if setname not in zm_by_name:
+            continue
+        m = music_for(zm_by_name[setname], 0)
+        if m:
+            outside[(zname, sname)] = m
+            stats["manual"] = stats.get("manual", 0) + 1
+
+    # Event music that no area links to: (zone, room) -> file IDs. Darkmoon
+    # Faire: the game's Darkmoon_Faire_Music set (ZoneMusic 244) holds only
+    # darkmoonfaire_2; mus_c60_darkmoon_faire is Forever's own Faire track. Both
+    # are exported from the Forever client. (darkmoonfaire_1/3/4 are in the
+    # community listfile but not in any Forever sound kit, so left out.)
+    # Its own zone in the list. Walking into a subzone with this name switches
+    # the player to this zone (owner's choice), instead of treating it as a
+    # subzone of the zone hosting the Faire. Written out as "promote".
+    MANUAL_FILES = {
+        ("Darkmoon Faire", ""): [8181339, 53257],
+        # Shadowfang Keep's battle rooms: about 20 unnamed parts of the instance
+        # building (WMO 689 groups) use Moment-Battle01/02/04, including the
+        # courtyard, and Commander Springvale's room = Battle 2 (both confirmed
+        # by ear 2026-12-04). The game gives these rooms no
+        # name, so the addon can't detect them: listed for picking by hand.
+        ("Shadowfang Keep", "Battle rooms"): [8180899, 8180901, 8180905],
+    }
+    for (zname, sname), ids in MANUAL_FILES.items():
+        m = {"day": list(ids), "night": list(ids), "intro": []}
+        outside[(zname, sname)] = m
+        stats["manual"] = stats.get("manual", 0) + 1
+
+    # Entries replaced by the ones above. Shadowfang Keep's "Shadowfang Keep"
+    # subzone (the instance's Mystery) is now its "Dungeon" entry; left in, it
+    # would also match the castle outside, whose room name is the same.
+    for key in (("Shadowfang Keep", "Shadowfang Keep"),):
+        outside.pop(key, None)
+        inside.pop(key, None)
+
     # Combine into the final table.
     zones = {}
     split = 0
@@ -513,6 +566,36 @@ def main():
         parts = [f"{k} = {{{', '.join(map(str, m[k]))}}}" for k in ("day", "night", "intro") if m.get(k)]
         parts.append('beta = "a room of a new Forever dungeon"')
         out.append(f"    [{lua_str(rname)}] = {{ {', '.join(parts)} }},")
+    out.append("  },")
+    # Dungeons, raids and battlegrounds: zones on a classic instance map (map ID
+    # under 1000 other than 0 and 1, the two continents). The addon lists all of
+    # a dungeon's music under its main entry. Forever's newer maps (2000+) can't
+    # be told apart from open-world maps here; the addon learns those in game.
+    # Open-world zones that share a name with an area on an instance map
+    # (Westfall also names a part of the Deadmines' map).
+    NOT_DUNGEONS = {"Westfall", "The Great Sea"}
+    dungeons = set()
+    for ar in areas.values():
+        if ar["name"] in NOT_DUNGEONS:
+            continue
+        if ar["parent"] == 0 and ar["name"] in zones and 1 < ar["map"] < 1000:
+            dungeons.add(ar["name"])
+    # Subzones of a dungeon zone that are outside the instance (part of the
+    # entrance), left out of the dungeon's combined list.
+    ENTRANCE_SUBZONES = {"Wailing Caverns": ["Cavern of Mists"]}
+    out.append("  entrance = {  -- subzones outside the instance (not in the dungeon's full list)")
+    for zname, subs in sorted(ENTRANCE_SUBZONES.items()):
+        out.append(f"    [{lua_str(zname)}] = {{{', '.join(lua_str(x) for x in subs)}}},")
+    out.append("  },")
+    out.append("  dungeons = {  -- zones on an instance map")
+    for zname in sorted(dungeons):
+        out.append(f"    [{lua_str(zname)}] = true,")
+    out.append("  },")
+    out.append("  promote = {  -- subzones shown as their own zone when you walk in (events)")
+    for zname, sname in sorted(MANUAL_FILES):
+        if sname != "":
+            continue
+        out.append(f"    [{lua_str(zname)}] = true,")
     out.append("  },")
     out.append("  names = {  -- song-style titles")
     for fid in sorted(names):

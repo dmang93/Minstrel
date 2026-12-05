@@ -18,6 +18,7 @@ local defaults = {
   musicOnByUs = false, -- Play switched Music on (it was off); switched back off when playback ends
   unmuteVolume = 0.8, -- Music volume to go back to when the speaker is clicked again
   titles = {},        -- the player's own track names (/minst rename), kept through updates
+  dungeons = {},      -- zones seen to be inside an instance (Forever's newer dungeons)
   dayStart = 6,       -- server hour day music starts (approximate)
   nightStart = 18,    -- server hour night music starts (approximate)
   point = { "CENTER", "UIParent", "CENTER", 0, 200 },
@@ -105,6 +106,138 @@ local function IsDay()
   return h >= db.dayStart or h < db.nightStart
 end
 
+-- Name in a simple form for matching: "The Dor'Danil Barrow-Den" -> "dordanilbarrowden".
+local function Simple(name)
+  return (name:lower():gsub("^the ", ""):gsub("[^%w]", ""))
+end
+
+-- The key of t whose name matches name in its simple form, or nil.
+local similarCache = {}
+local function Similar(t, name)
+  if name == "" then return nil end
+  local index = similarCache[t]
+  if not index then
+    index = {}
+    for k in pairs(t) do
+      if type(k) == "string" and k ~= "" then index[Simple(k)] = k end
+    end
+    similarCache[t] = index
+  end
+  return index[Simple(name)]
+end
+
+-- Which zones have a subzone of this name (simple form) -> list of zone names.
+local subzoneIndex
+local function ZonesWithSubzone(sub)
+  if not subzoneIndex then
+    subzoneIndex = {}
+    for z, subs in pairs(DATA.zones) do
+      for s in pairs(subs) do
+        if type(s) == "string" and s ~= "" then
+          local k = Simple(s)
+          subzoneIndex[k] = subzoneIndex[k] or {}
+          table.insert(subzoneIndex[k], z)
+        end
+      end
+    end
+  end
+  return subzoneIndex[Simple(sub)]
+end
+
+-- The names of the map the player is on and the maps around it, nearest first
+-- (cave -> zone -> continent).
+local function MapNames()
+  local names = {}
+  if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetMapInfo) then return names end
+  local id = C_Map.GetBestMapForUnit("player")
+  local guard = 0
+  while id and id ~= 0 and guard < 8 do
+    local info = C_Map.GetMapInfo(id)
+    if not info then break end
+    if info.name then names[#names + 1] = info.name end
+    id = info.parentMapID
+    guard = guard + 1
+  end
+  return names
+end
+
+-- The zone in the data for where the player is, when the game reports a zone
+-- name the data doesn't know (inside a cave or building it can report the
+-- building's own name, e.g. "The Wailing Caverns"). Tries the subzone name
+-- among all zones' subzones, then the player's map and the maps around it.
+local function FindZone(sub)
+  local maps = MapNames()
+  local candidates = sub ~= "" and ZonesWithSubzone(sub)
+  if candidates and #candidates == 1 then return candidates[1] end
+  for _, name in ipairs(maps) do
+    local key = Similar(DATA.zones, name)
+    if key then
+      if not candidates then return key end
+      for _, z in ipairs(candidates) do
+        if z == key then return key end
+      end
+    end
+  end
+  if candidates then return candidates[1] end
+  for _, name in ipairs(maps) do
+    local key = Similar(DATA.zones, name)
+    if key then return key end
+  end
+end
+
+-- A dungeon's whole music: its entries put together in one list, unless that
+-- comes to more than DUNGEON_LIST_MAX tracks (then its parts stay separate).
+-- The browse key ALL selects it. The entrance (the "" entry of a zone with a
+-- "Dungeon" entry, and DATA.entrance subzones) is outside, so left out.
+local ALL = "\001all"
+local DUNGEON_LIST_MAX = 25
+local combinedCache = {}
+
+local function IsDungeon(zone)
+  return (DATA.dungeons and DATA.dungeons[zone]) or (db and db.dungeons and db.dungeons[zone]) or false
+end
+
+local function Combined(zone)
+  if not IsDungeon(zone) then return nil end
+  local cached = combinedCache[zone]
+  if cached ~= nil then return cached or nil end
+  local zdata = DATA.zones[zone]
+  if not zdata then return nil end
+  local skip = {}
+  if zdata.Dungeon then skip[""] = true end
+  for _, sub in ipairs((DATA.entrance or {})[zone] or {}) do skip[sub] = true end
+  local out = { day = {}, night = {}, intro = {} }
+  local seen, unique, count = { day = {}, night = {}, intro = {} }, {}, 0
+  local function add(list, key)
+    for _, f in ipairs(list or {}) do
+      if not seen[key][f] then seen[key][f] = true table.insert(out[key], f) end
+      if not unique[f] then unique[f] = true count = count + 1 end
+    end
+  end
+  local subs = {}
+  for k in pairs(zdata) do subs[#subs + 1] = k end
+  -- The main music first (the zone's own, then "Dungeon"), then the parts A-Z.
+  local function rank(k) return k == "" and 0 or k == "Dungeon" and 1 or 2 end
+  table.sort(subs, function(a, b)
+    if rank(a) ~= rank(b) then return rank(a) < rank(b) end
+    return a < b
+  end)
+  for _, sub in ipairs(subs) do
+    local e = zdata[sub]
+    if not skip[sub] and type(e) == "table" then
+      add(e.day, "day") add(e.night, "night") add(e.intro, "intro")
+      if e.inside then add(e.inside.day, "day") add(e.inside.night, "night") end
+    end
+  end
+  if count == 0 or count > DUNGEON_LIST_MAX then
+    combinedCache[zone] = false
+    return nil
+  end
+  if #out.intro == 0 then out.intro = nil end
+  combinedCache[zone] = out
+  return out
+end
+
 -- Returns zoneName, subName, entry, usedSubzoneEntry, isBrowsing.
 -- real = true ignores browsing and uses where the player is.
 local function Lookup(real)
@@ -116,6 +249,51 @@ local function Lookup(real)
     zone, sub = GetZoneText() or "", GetSubZoneText() or ""
   end
   local zdata = DATA.zones[zone]
+  -- The game's names don't always match the data exactly: inside a cave it can
+  -- report the building's name ("The Wailing Caverns" for the area "Wailing
+  -- Caverns"). If there's no exact match, compare names ignoring case, a
+  -- leading "The", spaces and punctuation. (Checked: no two places in the data
+  -- become the same name this way.)
+  if not browsing then
+    -- Event places (the Darkmoon Faire): their subzone counts as its own zone.
+    local promoted = DATA.promote and sub ~= "" and Similar(DATA.promote, sub)
+    if promoted and DATA.zones[promoted] then
+      return promoted, "", DATA.zones[promoted][""], false, browsing
+    end
+    if not zdata then
+      local key = Similar(DATA.zones, zone)
+      if key then zone, zdata = key, DATA.zones[key] end
+    end
+    if not zdata then
+      local key = FindZone(sub)
+      if key then zone, zdata = key, DATA.zones[key] end
+    end
+    if zdata and sub ~= "" and not zdata[sub] then
+      sub = Similar(zdata, sub) or sub
+    end
+    if sub ~= "" and not (zdata and zdata[sub]) and DATA.rooms and not DATA.rooms[sub] then
+      sub = Similar(DATA.rooms, sub) or sub
+    end
+  end
+  -- A dungeon's whole music (browsed, or anywhere inside the instance: its
+  -- rooms are too small to tell apart).
+  if zdata and browsing and sub == ALL then
+    return zone, ALL, Combined(zone) or zdata.Dungeon or zdata[""], false, browsing
+  end
+  if zdata and not browsing and IsInInstance() then
+    if db and db.dungeons and not IsDungeon(zone) then
+      db.dungeons[zone] = true            -- learnt: Forever's newer dungeons
+      combinedCache[zone] = nil
+    end
+    local all = Combined(zone)
+    if all then return zone, ALL, all, false, browsing end
+    -- Too much music for one list: rooms with no entry of their own use the
+    -- zone's "Dungeon" entry (old dungeons whose inside music differs from the
+    -- entrance cave outside).
+    if zdata.Dungeon and not (sub ~= "" and zdata[sub]) then
+      return zone, sub, zdata.Dungeon, true, browsing
+    end
+  end
   -- Rooms of Forever's new dungeons, whose area isn't in the data: found by name.
   local rooms = DATA.rooms or {}
   local room = (sub ~= "" and rooms[sub]) or rooms[zone]
@@ -226,10 +404,19 @@ local function Candidates(items)
   return list
 end
 
+-- Alphabetical, ignoring a leading "The " (The Barrens sorts under B).
+local function SortName(k)
+  return (k:gsub("^The ", "")):lower()
+end
+
 local function SortedKeys(t)
   local keys = {}
   for k in pairs(t) do keys[#keys + 1] = k end
-  table.sort(keys)
+  table.sort(keys, function(a, b)
+    local sa, sb = SortName(a), SortName(b)
+    if sa ~= sb then return sa < sb end
+    return a < b
+  end)
   return keys
 end
 
@@ -254,7 +441,10 @@ local function GameMusicOn()
   return GetCVar("Sound_EnableMusic") ~= "0"
 end
 
+-- The player's Music volume. While Minstrel is fading, the game's setting is
+-- part-way down, so this returns the volume the fade returns to.
 local function MusicVolume()
+  if db and db.fadeVolume then return db.fadeVolume end
   return tonumber(GetCVar("Sound_MusicVolume")) or 1
 end
 
@@ -281,25 +471,128 @@ end
 
 local nowPlaying   -- the song PlayMusic is playing (nil = the game's own music)
 
+-- Fades. WoW has no fade for PlayMusic, so Minstrel eases the game's Music
+-- volume down, switches the song at the bottom, and eases it back up. The
+-- player's volume is kept in db.fadeVolume meanwhile, so a /reload or crash
+-- mid-fade puts it back (logout, and the next login).
+local FADE_OUT, FADE_IN = 1.2, 2.0   -- seconds
+local FADE_FLOOR = 0.01              -- bottom of a fade: inaudible, but not 0 (0 may stop the music)
+local fader = CreateFrame("Frame")
+local fadePhase                      -- nil, "out" or "in"
+local fadeElapsed, fadeFrom = 0, 0
+local fadePending                    -- the switch to make at the bottom (latest request wins)
+local fadeSetValues = {}             -- volumes Minstrel set during this fade (to tell the player's own change apart)
+local songEnded                      -- the song just played to its end: nothing to fade out
+
+local function SetRawVolume(v)
+  local text = string.format("%.3f", v)
+  fadeSetValues[text] = true
+  SetCVar("Sound_MusicVolume", text)
+end
+
+-- Smooth S-curve from 0 to 1.
+local function Ease(p) return 0.5 - 0.5 * math.cos(math.min(1, p) * math.pi) end
+
+-- End the fade now: make any pending switch and put the player's volume back.
+local function FadeFinish()
+  fader:SetScript("OnUpdate", nil)
+  local pending = fadePending
+  fadePhase, fadePending = nil, nil
+  if pending then pending() end
+  if db.fadeVolume then
+    local v = db.fadeVolume
+    db.fadeVolume = nil
+    SetCVar("Sound_MusicVolume", v)
+  end
+  wipe(fadeSetValues)
+end
+
+local function FadeOnUpdate(_, elapsed)
+  fadeElapsed = fadeElapsed + elapsed
+  local target = db.fadeVolume or 1
+  if fadePhase == "out" then
+    local p = fadeElapsed / FADE_OUT
+    SetRawVolume(FADE_FLOOR + (fadeFrom - FADE_FLOOR) * (1 - Ease(p)))
+    if p >= 1 then
+      local pending = fadePending
+      fadePending = nil
+      if pending then pending() end
+      -- Music switched off (playback ended where Minstrel had switched it on): no fade-in.
+      if GetCVar("Sound_EnableMusic") == "0" then FadeFinish() return end
+      fadePhase, fadeElapsed = "in", 0
+    end
+  elseif fadePhase == "in" then
+    local p = fadeElapsed / FADE_IN
+    SetRawVolume(FADE_FLOOR + (target - FADE_FLOOR) * Ease(p))
+    if p >= 1 then FadeFinish() end
+  end
+end
+
+-- Make switch() (start or stop a song) with the music faded down, then fade back up.
+local function FadeSwitch(switch)
+  local current = tonumber(GetCVar("Sound_MusicVolume")) or 1
+  if not fadePhase and not db.fadeVolume then
+    if not songEnded and (current <= FADE_FLOOR or GetCVar("Sound_EnableMusic") == "0") then
+      switch()                               -- nothing audible to fade
+      return
+    end
+    db.fadeVolume = current
+  end
+  fadePending = switch
+  if songEnded then
+    -- The song ended on its own (PlayMusic would start it over): switch at once
+    -- and only fade the next one in.
+    songEnded = nil
+    fadePhase, fadeElapsed = "out", FADE_OUT
+    SetRawVolume(FADE_FLOOR)
+  elseif fadePhase ~= "out" then
+    -- Start (or turn a fade-in back) down from where the volume is now.
+    fadeFrom = current
+    fadeElapsed = 0
+    fadePhase = "out"
+  end
+  fader:SetScript("OnUpdate", FadeOnUpdate)
+end
+
+-- The player changed the Music volume mid-fade: finish now, at their volume.
+local function FadeTakeVolume(v)
+  if not fadePhase then return end
+  db.fadeVolume = v
+  FadeFinish()
+end
+
 -- Play a song in place of the zone music.
 local function StartMusic(fileID)
-  if not GameMusicOn() then
-    db.musicOnByUs = true
-    SetGameMusic(true)
-  end
-  PlayMusic(fileID)
   nowPlaying = fileID
+  if not GameMusicOn() then
+    -- Music was off, so nothing to fade from: switch it on silently, start the
+    -- song and fade it in.
+    db.musicOnByUs = true
+    if not fadePhase then db.fadeVolume = MusicVolume() end
+    SetRawVolume(FADE_FLOOR)
+    SetGameMusic(true)
+    songEnded = true
+  end
+  FadeSwitch(function() PlayMusic(fileID) end)
 end
 
 -- Give the music back to the game (and switch Music off again if Play switched it on).
 local function EndMusic()
-  if nowPlaying then
-    StopMusic()
-    nowPlaying = nil
+  local wasPlaying = nowPlaying
+  nowPlaying = nil
+  local function switch()
+    if wasPlaying or fadePhase then StopMusic() end
+    if db.musicOnByUs then
+      db.musicOnByUs = false
+      SetGameMusic(false)
+    end
   end
-  if db.musicOnByUs then
-    db.musicOnByUs = false
-    SetGameMusic(false)
+  if wasPlaying then
+    FadeSwitch(switch)                   -- the game's music fades back in under it
+  elseif fadePhase then
+    fadePending = switch                 -- a song was about to start: cancel it
+  else
+    switch()
   end
 end
 
@@ -406,8 +699,10 @@ end
 local function RadioSongEnded(fileID)
   radioTimer = nil
   if not shuffling or radioFile ~= fileID then return end
+  songEnded = true
   radioPickedAt = nil      -- a hand-picked track has had its turn
   RadioNext()
+  songEnded = nil
   Minstrel_Refresh()
 end
 
@@ -454,8 +749,33 @@ local function RadioCheck()
   RadioNext()
 end
 
+-- Shuffle waits until you've stayed in a new area for a moment before it
+-- changes the song, so crossing a subzone border (or clipping its edge)
+-- doesn't cut a song for nothing. It still only changes the song if the
+-- playing one isn't among the new area's tracks.
+local AREA_SETTLE = 2.5   -- seconds
+local checkedKey, settleTimer
+local function ScheduleRadioCheck()
+  if not shuffling then checkedKey = nil return end
+  local key = RealKey()
+  if key == checkedKey or browseZone then
+    checkedKey = key
+    RadioCheck()
+    return
+  end
+  if settleTimer then settleTimer:Cancel() end
+  settleTimer = C_Timer.NewTimer(AREA_SETTLE, function()
+    settleTimer = nil
+    if not shuffling or RealKey() ~= key then return end
+    checkedKey = key
+    RadioCheck()
+    Minstrel_Refresh()
+  end)
+end
+
 local function RadioStart()
   shuffling = true
+  checkedKey = RealKey()
   radioFile = nil
   StopSample(true)
   RadioNext()
@@ -477,15 +797,15 @@ end
 local function PlayTipText()
   if shuffling then return "Stop\nRight-click: next song" end
   if IsPlayingSelected() then return "Stop" end
-  if selectedFile then return "Play this track" end
-  return "Shuffle this area's music, the way the game picks it. It keeps playing (a new song when one ends, new music when you move) until you press Stop."
+  if selectedFile then return "Play" end
+  return "Shuffle this area's music the way the game picks it or select your favorite tracks. Autoplays until you press stop."
 end
 
 -- Play tooltip: the action, then what happens to the in-game music.
 local function ShowPlayTip(owner)
   GameTooltip:SetOwner(owner, "ANCHOR_TOP")
   GameTooltip:SetText(PlayTipText(), nil, nil, nil, nil, true)
-  GameTooltip:AddLine("Plays in place of the zone music, at your Music volume. Stop gives the zone music back.", 0.8, 0.8, 0.8, true)
+  GameTooltip:AddLine("Plays in place of the zone music. Stop button will revert to default zone music.", 0.8, 0.8, 0.8, true)
   if not GameMusicOn() and not db.musicOnByUs then
     GameTooltip:AddLine("Your Music is off: Play switches it on while Minstrel plays.", 0.8, 0.8, 0.8, true)
   end
@@ -543,7 +863,7 @@ local function UpdateDropdownText()
     if it.header then sections = sections + 1 end
   end
   if shuffling and radioFile and selectedFile == radioFile then
-    dropdown.text:SetText(LABEL_GREEN .. "Shuffle:|r  " .. TrackName(radioFile))
+    dropdown.text:SetText(LABEL_GREEN .. "Now playing:|r  " .. TrackName(radioFile))
   elseif selectedFile and sections <= 1 then
     dropdown.text:SetText(TrackName(selectedFile))
   elseif selectedFile then
@@ -566,11 +886,9 @@ local function ItemText(item)
     return (item.active and "|cffffd100" or "|cffaaaaaa") .. item.header .. "|r"
   end
   if item.fileID then
-    local name = TrackName(item.fileID)
-    if currentFile == item.fileID or (shuffling and radioFile == item.fileID) then
-      name = name .. "  " .. GREEN .. "(playing)|r"
-    end
-    return name
+    -- What's playing is shown in the dropdown box ("Now playing:"); the list
+    -- just marks the selected track with its checkmark.
+    return TrackName(item.fileID)
   end
   return item.label
 end
@@ -610,11 +928,11 @@ end
 local function OpenList(newItems, mode)
   listItems, listMode = newItems, mode
   if #listItems == 0 then list:Hide() return end
-  -- Wide enough for the longest line (plus room for "(playing)" / "(now)").
+  -- Wide enough for the longest line (plus room for "(now)").
   local widest = 0
   for _, it in ipairs(listItems) do
     local text = it.header and (it.header .. "  (now)")
-      or (it.fileID and (TrackName(it.fileID) .. "  (playing)"))
+      or (it.fileID and TrackName(it.fileID))
       or it.label
     list.measure:SetText(text)
     widest = math.max(widest, list.measure:GetUnboundedStringWidth() + (it.header and 6 or 24))
@@ -688,25 +1006,60 @@ local function ReturnHere()
   Minstrel_Refresh()
 end
 
-local function OpenAreaList(zone)
+-- One zone: "Whole zone" (its main music) first, then its subzones folded
+-- under one row that opens and closes. Open by default only when what's
+-- showing is one of this zone's subzones, so its checkmark is visible.
+local function OpenAreaList(zone, expanded)
   local zdata = DATA.zones[zone] or {}
   local shownZone, shownSub = Lookup()
+  local inSub = zone == shownZone and shownSub ~= "" and zdata[shownSub] ~= nil
+  if expanded == nil then expanded = inSub end
   local items = {
     { label = "|cffaaaaaa< All zones|r", onClick = function() OpenZoneList(true) end },
     { header = zone },
   }
-  if zdata[""] then
+  local subs = {}
+  for _, sub in ipairs(SortedKeys(zdata)) do
+    if sub ~= "" then subs[#subs + 1] = sub end
+  end
+  local here = zone == shownZone
+  if Combined(zone) then
+    -- A dungeon is one list, with no subzones (its rooms are too small to
+    -- split). Only a separate entrance outside the instance gets its own row.
     items[#items + 1] = {
-      label = "Whole zone", checked = (zone == shownZone and (shownSub == "" or not zdata[shownSub])),
+      label = "Whole dungeon", checked = (here and shownSub == ALL),
+      onClick = function() Browse(zone, ALL) end,
+    }
+    if zdata[""] and zdata.Dungeon then
+      items[#items + 1] = {
+        label = "Entrance", checked = (here and shownSub ~= ALL),
+        onClick = function() Browse(zone, "") end,
+      }
+    end
+    OpenList(items, "zones")
+    return
+  elseif zdata[""] then
+    items[#items + 1] = {
+      label = zdata.Dungeon and "Entrance" or "Whole zone", checked = (here and not inSub),
       onClick = function() Browse(zone, "") end,
     }
   end
-  for _, sub in ipairs(SortedKeys(zdata)) do
-    if sub ~= "" then
+  if #subs > 0 then
+    -- With no "Whole zone" there's nothing to fold them under: list them plainly.
+    local fold = zdata[""] ~= nil or Combined(zone) ~= nil
+    if fold then
       items[#items + 1] = {
-        label = sub, checked = (zone == shownZone and sub == shownSub),
-        onClick = function() Browse(zone, sub) end,
+        label = (expanded and "|cffffd100- " or "|cffffd100+ ") .. "Subzones|r |cff999999(" .. #subs .. ")|r",
+        onClick = function() OpenAreaList(zone, not expanded) end,
       }
+    end
+    if expanded or not fold then
+      for _, sub in ipairs(subs) do
+        items[#items + 1] = {
+          label = (fold and "    " or "") .. sub, checked = (zone == shownZone and sub == shownSub),
+          onClick = function() Browse(zone, sub) end,
+        }
+      end
     end
   end
   OpenList(items, "zones")
@@ -726,7 +1079,15 @@ OpenZoneList = function(keepOpen)
   for _, zone in ipairs(SortedKeys(DATA.zones)) do
     items[#items + 1] = {
       label = zone, checked = (zone == shownZone),
-      onClick = function() OpenAreaList(zone) end,
+      onClick = function()
+        -- A dungeon with no entrance outside is one list: play it straight away.
+        local zd = DATA.zones[zone]
+        if Combined(zone) and not (zd and zd.Dungeon) then
+          Browse(zone, ALL)
+        else
+          OpenAreaList(zone)
+        end
+      end,
     }
   end
   OpenList(items, "zones")
@@ -742,10 +1103,16 @@ function Minstrel_Refresh()
   local zoneColor = browsing and "|cff66ccff" or "|cffffd100"
   local zoneName = zone ~= "" and zone or "Unknown zone"
   local shown = (fromSub and sub ~= "") and sub or zoneName
+  -- Places with separate dungeon music (Wailing Caverns): the cave outside the
+  -- instance is labelled as the entrance.
+  local zd = DATA.zones[zone]
+  if zd and zd.Dungeon and entry == zd[""] then
+    shown = shown .. " (Entrance)"
+  end
   frame.title:SetText(zoneColor .. shown .. "|r")
   -- Hover shows the full place: "Zone - Subzone".
   local full = zoneName
-  if sub ~= "" then
+  if sub ~= "" and sub ~= ALL then
     full = full .. " - " .. sub .. ((fromSub or browsing) and "" or "  |cff888888(zone music)|r")
   end
   frame.fullTitle = full
@@ -753,7 +1120,7 @@ function Minstrel_Refresh()
 
   trackItems = BuildTrackItems(entry)
 
-  RadioCheck()
+  ScheduleRadioCheck()
   -- During random play, the selection is the song playing.
   if shuffling and radioFile then
     for _, it in ipairs(trackItems) do
@@ -890,6 +1257,7 @@ local function Marquee(parent, font)
       fs:SetText(text)
       clip:SetScript("OnUpdate", nil)
     end
+    if m.OnLayout then m.OnLayout(w) end
   end
   clip:SetScript("OnSizeChanged", Layout)
 
@@ -912,7 +1280,9 @@ end
 
 -- A sample finished by itself: show Play again and bring the in-game music back.
 SampleEnded = function()
+  songEnded = true
   StopSample()
+  songEnded = nil
   UpdateDropdownText()
   UpdatePlayButton()
   if list and list:IsShown() then RenderList() end
@@ -960,11 +1330,11 @@ local function CreateUI()
   end)
 
   -- Top line: a muted green "Minstrel ·" label, then the place name.
-  -- The addon's icon (the classic drum, as in the AddOns list), then the label.
+  -- The addon's icon (the lute, as in the AddOns list), then the label.
   local icon = frame:CreateTexture(nil, "ARTWORK")
   icon:SetSize(14, 14)
   icon:SetPoint("LEFT", frame, "TOPLEFT", 10, -15)
-  icon:SetTexture("Interface\\Icons\\inv_misc_drum_01")
+  icon:SetTexture("Interface\\AddOns\\Minstrel\\Media\\Lute")
   icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)   -- trim the icon's built-in border
   local header = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   header:SetPoint("LEFT", icon, "RIGHT", 4, 0)
@@ -1041,6 +1411,15 @@ local function CreateUI()
   frame.title:SetPoint("LEFT", 2, 0)
   frame.title:SetPoint("RIGHT", 0, 0)
   frame.title:SetHeight(18)
+  -- Only the name itself is clickable; the empty space to its right still
+  -- drags the window. (A name that scrolls fills the whole width.)
+  frame.title.OnLayout = function(textWidth)
+    local spare = zoneButton:GetWidth() - (textWidth + 2 + 4)
+    zoneButton:SetHitRectInsets(0, math.max(0, spare), 0, 0)
+  end
+  zoneButton:SetScript("OnSizeChanged", function()
+    frame.title.OnLayout(frame.title:GetUnboundedStringWidth())
+  end)
 
   -- Play / Stop: a small dark box like the dropdown, with a gold icon drawn on it.
   -- Next: a gold triangle with a bar, right of Play.
@@ -1150,6 +1529,7 @@ local function CreateUI()
   local function SetVolume(v)
     v = math.floor(math.max(0, math.min(1, v)) * 20 + 0.5) / 20
     if math.abs(v - MusicVolume()) < 0.001 then return end
+    if fadePhase then FadeTakeVolume(v) UpdateMuteButton() return end
     SetCVar("Sound_MusicVolume", v)
     UpdateMuteButton()
   end
@@ -1227,7 +1607,7 @@ local function CreateUI()
     vp:Show()
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
     GameTooltip:SetText(("Music volume: %d%%"):format(math.floor(MusicVolume() * 100 + 0.5)))
-    GameTooltip:AddLine(MusicVolume() > 0 and "Click: mute" or "Click: unmute", 1, 1, 1, true)
+    GameTooltip:AddLine(MusicVolume() > 0 and "Click to mute" or "Click to unmute", 1, 1, 1, true)
     GameTooltip:AddLine("Mouse wheel: louder or quieter", 1, 1, 1, true)
     GameTooltip:Show()
   end)
@@ -1378,9 +1758,10 @@ local function DevReport()
   local mapID = C_Map.GetBestMapForUnit("player")
   local h, m = GetGameTime()
   DevPrint(("Minstrel %s - game %s (%s), interface %s"):format(version, gameVersion or "?", build or "?", interface or "?"))
-  DevPrint(("Zone: %q  Subzone: %q  Map ID: %s  Indoors: %s"):format(zone, sub, tostring(mapID), IsIndoors() and "yes" or "no"))
+  DevPrint(("Zone: %q  Subzone: %q  Map ID: %s  Indoors: %s  Instance: %s"):format(zone, sub == ALL and (GetSubZoneText() or "") or sub,
+    tostring(mapID), IsIndoors() and "yes" or "no", IsInInstance() and "yes" or "no"))
   DevPrint(("Music entry used: %s%s"):format(
-    not entry and "none (no data for this place)" or (fromSub and "subzone" or "zone"),
+    not entry and "none (no data for this place)" or (sub == ALL and "whole dungeon") or (fromSub and "subzone" or "zone"),
     (entry and entry.inside) and " (has Outside/Inside)" or ""))
   if entry and entry.beta then DevPrint("Unconfirmed (not shown to players): " .. entry.beta) end
   DevPrint(("Server time %02d:%02d - %s (day is %d:00 to %d:00)"):format(h, m, IsDay() and "day" or "night", db.dayStart, db.nightStart))
@@ -1418,6 +1799,12 @@ ev:SetScript("OnEvent", function(self, event, arg1, arg2)
     -- Only the Music switch and Music volume matter; skip the rest.
     local name = arg1 and tostring(arg1):lower()
     if name and name ~= "sound_enablemusic" and name ~= "sound_musicvolume" then return end
+    -- A volume change mid-fade that isn't one of the fade's own steps is the
+    -- player's (Sound options): finish the fade at their volume.
+    if fadePhase and name == "sound_musicvolume" then
+      local v = tonumber(GetCVar("Sound_MusicVolume"))
+      if v and not fadeSetValues[string.format("%.3f", v)] then FadeTakeVolume(v) end
+    end
     local on = GameMusicOn()
     if on ~= lastMusicOn then
       lastMusicOn = on
@@ -1438,6 +1825,7 @@ ev:SetScript("OnEvent", function(self, event, arg1, arg2)
   if event == "PLAYER_LOGOUT" then
     -- Stop Minstrel's song so it can't outlive a /reload with nothing to stop it,
     -- and leave Music as the player had it.
+    if fadePhase then FadeFinish() end   -- puts the player's volume back
     if nowPlaying then StopMusic() end
     if db.musicOnByUs then db.musicOnByUs = false SetGameMusic(false, true) end
     return
@@ -1449,6 +1837,11 @@ ev:SetScript("OnEvent", function(self, event, arg1, arg2)
       if MinstrelDB[k] == nil then MinstrelDB[k] = v end
     end
     db = MinstrelDB
+    -- The game closed mid-fade (e.g. a crash): put the Music volume back.
+    if db.fadeVolume then
+      SetCVar("Sound_MusicVolume", db.fadeVolume)
+      db.fadeVolume = nil
+    end
     -- The game closed mid-song (e.g. a crash): put Music back as the player had it.
     if db.musicOnByUs then
       db.musicOnByUs = false
@@ -1624,7 +2017,12 @@ local function CreateSettings()
   Hour("Night music starts", "Server time. Shuffle plays day themes in the day and night themes at night.\n/minst day <start> <night>",
     function() return db.nightStart end,
     function(h) if h == db.dayStart then h = (h + 1) % 24 end SetHours(db.dayStart, h) end)
-  y = y - 8
+  local dayNote = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  dayNote:SetPoint("TOPLEFT", 22, y + 2)
+  dayNote:SetWidth(300 - 22 - 14)
+  dayNote:SetJustifyH("LEFT")
+  dayNote:SetText("Like the game, Shuffle plays day themes by day and night themes at night. You can still pick any track yourself.")
+  y = y - dayNote:GetStringHeight() - 10
 
   Section("Other")
   Check("Message in chat at login", "Two short tips in chat when you log in.\n/minst loginhelp",

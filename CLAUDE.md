@@ -11,10 +11,16 @@ channel, nothing muted, Dialog untouched, NPC voices safe. Songs are timed with
 `DATA.lengths` (PlayMusic loops). Speaker slider/mute/wheel = the game's own
 `Sound_MusicVolume`. If Music is switched off at Play, Minstrel switches it on and back off
 when playback ends (`db.musicOnByUs`; also logout and next login). Old saves are migrated
-once (mutedByUs -> Music on, savedDialogVolume -> Dialog restored, volume dropped). Our own
-fade-outs/overlap were removed (StopSound fades don't apply to PlayMusic); transitions are
-whatever the game's music system does. Untested in game: transition smoothness, and whether
-Music volume 0 keeps the song going.
+once (mutedByUs -> Music on, savedDialogVolume -> Dialog restored, volume dropped). Fades
+(Dec 4): StartMusic/EndMusic go through `FadeSwitch`, which eases `Sound_MusicVolume` down
+(FADE_OUT 1.2 s, cosine curve) to FADE_FLOOR 0.01 (not 0, in case 0 stops music), makes the
+switch, and eases back up (FADE_IN 2.0 s). Player's volume held in `db.fadeVolume` (restored
+at logout and next login); `MusicVolume()` returns it mid-fade. A slider move or a Sound-options
+change mid-fade (CVAR_UPDATE value not in `fadeSetValues`) ends the fade at their volume. A song
+that ended by itself (`songEnded`) skips the fade-out (PlayMusic would restart it). Shuffle waits
+AREA_SETTLE 2.5 s in a new area before `RadioCheck` (`ScheduleRadioCheck`), and still only
+switches if the song isn't in the new pool. Untested in game: whether the game adds its own
+fade on PlayMusic, and how CVAR_UPDATE timing behaves during a fade.
 
 **Name:** **Minstrel** (chosen Dec 2026; earlier ZoneTunes, then Now Playing). Folder
 `WoWDev\Minstrel`, `Minstrel.toc`, saved settings `MinstrelDB`, globals `Minstrel_Data`,
