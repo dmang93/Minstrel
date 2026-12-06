@@ -1,0 +1,4 @@
+# Left out of the addon zip that "git archive" makes (only the game files ship).
+.gitattributes export-ignore
+.gitignore export-ignore
+tools export-ignore
