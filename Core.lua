@@ -1915,7 +1915,23 @@ local function CreateUI()
   local vp = CreateFrame("Frame", "MinstrelVolumePanel", UIParent)
   volumePanel = vp
   vp:SetSize(34, 20 + 2 + 96)
-  vp:SetPoint("TOP", muteButton, "BOTTOM", 0, -2)
+  -- Below the speaker; but the track list opens below the window too, so while
+  -- it's open the slider goes above the window instead (or beside it, if the
+  -- window is at the top of the screen). Returns where it went.
+  local function PlaceVolumePanel()
+    vp:ClearAllPoints()
+    if not list:IsShown() then
+      vp:SetPoint("TOP", muteButton, "BOTTOM", 0, -2)
+      return "below"
+    end
+    local top, screen = frame:GetTop(), UIParent:GetTop()
+    if top and screen and top + vp:GetHeight() + 4 <= screen then
+      vp:SetPoint("BOTTOM", muteButton, "TOP", 0, (top - muteButton:GetTop()) + 4)
+      return "above"
+    end
+    vp:SetPoint("LEFT", muteButton, "RIGHT", 10, 0)
+    return "beside"
+  end
   vp:SetFrameStrata("FULLSCREEN_DIALOG")
   vp:EnableMouse(true)
   vp:Hide()
@@ -1979,8 +1995,10 @@ local function CreateUI()
   muteButton:EnableMouseWheel(true)
   muteButton:SetScript("OnMouseWheel", function(_, delta) SetVolume(MusicVolume() + delta * 0.05) end)
   muteButton:SetScript("OnEnter", function(self)
+    local at = PlaceVolumePanel()
     vp:Show()
-    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    -- The tooltip goes where the slider isn't.
+    GameTooltip:SetOwner(self, at == "above" and "ANCHOR_RIGHT" or "ANCHOR_TOP")
     GameTooltip:SetText(("Music volume: %d%%"):format(math.floor(MusicVolume() * 100 + 0.5)))
     GameTooltip:AddLine(MusicVolume() > 0 and "Click to mute" or "Click to unmute", 1, 1, 1, true)
     GameTooltip:AddLine("Mouse wheel: louder or quieter", 1, 1, 1, true)
