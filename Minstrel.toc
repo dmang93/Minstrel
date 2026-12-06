@@ -2,7 +2,7 @@
 ## Title: Minstrel
 ## IconTexture: Interface\AddOns\Minstrel\Media\Lute
 ## Notes: Know what's playing. Play any zone's music in place of the game's, shuffle your area's themes, and set the Music volume.
-## Author: dmang93
+## Author: droki9
 ## Version: 1.0.1
 ## SavedVariables: MinstrelDB
 
