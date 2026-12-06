@@ -64,3 +64,77 @@ def clean_title(raw):
         else:
             out.append(w.capitalize())
     return " ".join(out).strip() or raw
+
+
+# ---------------------------------------------------------------------------
+# Display titles: "Day Forest 1" -> "Forest · I". Same names, tidier look
+# (owner's choice, Dec 5). Only presentation changes:
+#   - "Day " / "Night " in front goes (the list's Day/Night headings say it)
+#   - filler words from the file names go: Walking, Walk, General, Zone, Moment
+#   - the track number or letter becomes a Roman numeral after a dot
+#     (1 -> I, B -> II, 1A -> Ia), and an intro becomes "· Intro"
+#   - a set with a single track loses its "I"
+# Two different files that would end up with the same title keep apart with
+# "(Classic)" on the one with the old-style file name (as Darkmoon Faire does).
+# ---------------------------------------------------------------------------
+ROMAN = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X",
+         "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XVIII", "XIX", "XX"]
+DOT = "·"
+DISPLAY_FIX = {"Amb": "Ambient", "Hyjalextwalk": "Mount Hyjal Exterior", "Darkmoonfaire": "Darkmoon Faire"}
+DISPLAY_SPECIAL = {"Magic 1 Moment": "Magic", "Magic 1 Zone 1": f"Magic {DOT} I", "Magic 1 Zone 2": f"Magic {DOT} II"}
+FILLER = {"Walking", "Walk", "General", "Zone", "Moment"}
+
+
+def _display_parts(title):
+    """(base, index text or None, index is I, tail) for one title."""
+    if title in DISPLAY_SPECIAL:
+        return DISPLAY_SPECIAL[title], None, False, ""
+    s = re.sub(r"^(Day|Night) ", "", title)
+    s = re.sub(r" Walk (Day|Night) (\d+)$", r" \2", s)          # Sholazar Basin Walk Day 4
+    tail = ""
+    m = re.search(r"( \([^)]*\))$", s)                           # "(Glenn)"
+    if m:
+        tail, s = m.group(1), s[:m.start()]
+    words = [DISPLAY_FIX.get(w, w) for w in s.split() if w not in FILLER]
+    s = " ".join(words)
+    m = re.fullmatch(r"(.+?) (\d+)([A-Z]?)", s)
+    if m and 0 < int(m.group(2)) < len(ROMAN):
+        n = int(m.group(2))
+        return m.group(1), ROMAN[n] + m.group(3).lower(), n == 1 and not m.group(3), tail
+    m = re.fullmatch(r"(.+?) ([A-J])", s)
+    if m:
+        n = ord(m.group(2)) - ord("A") + 1
+        return m.group(1), ROMAN[n], n == 1, tail
+    m = re.fullmatch(r"(.+?) Intro", s)
+    if m:
+        return m.group(1), "Intro", False, tail
+    return s, None, False, tail
+
+
+def display_titles(names, files):
+    """{fileID: title} -> {fileID: display title}. files: {fileID: file name}."""
+    parts = {fid: _display_parts(t) for fid, t in names.items()}
+    # How many numbered tracks each set has (a lone "Swamp 1" is just "Swamp").
+    count = {}
+    for base, idx, _, _ in parts.values():
+        if idx and idx != "Intro":
+            count[base] = count.get(base, 0) + 1
+    out = {}
+    for fid, (base, idx, is_one, tail) in parts.items():
+        if idx and not (is_one and count.get(base, 0) == 1):
+            out[fid] = f"{base} {DOT} {idx}{tail}"
+        else:
+            out[fid] = base + tail
+    # Keep different files apart: same display title and same time of day.
+    def tod(fid):
+        n = "_" + files.get(fid, "").lower()
+        return "night" if "_night_" in n else "day" if "_day_" in n else ""
+    groups = {}
+    for fid, t in out.items():
+        groups.setdefault((t, tod(fid)), []).append(fid)
+    for (t, _), fids in groups.items():
+        if len(fids) > 1:
+            for fid in fids:
+                if not files.get(fid, "").lower().startswith("mus_"):
+                    out[fid] = t + " (Classic)"
+    return out

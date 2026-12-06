@@ -391,15 +391,39 @@ local function NaturalLess(a, b)
   return a < b
 end
 
+-- Titles number tracks in Roman numerals ("Forest · IV"); sort by the number.
+local ROMAN = { I = 1, V = 5, X = 10, L = 50 }
+local function RomanKey(r, rest)
+  local n, prev = 0, 0
+  for i = #r, 1, -1 do
+    local v = ROMAN[r:sub(i, i)]
+    if v < prev then n = n - v else n = n + v; prev = v end
+  end
+  return " " .. n .. rest
+end
+local function SortKey(id)
+  return (TrackName(id):gsub(" \194\183 ([IVXL]+)(%l?)%f[^%w]", RomanKey))
+end
+
 local function SortedTracks(tracks)
   local copy = {}
   for k, id in ipairs(tracks) do copy[k] = id end
   table.sort(copy, function(a, b)
-    local na, nb = TrackName(a), TrackName(b)
+    local na, nb = SortKey(a), SortKey(b)
     if na ~= nb then return NaturalLess(na, nb) end
     return a < b
   end)
   return copy
+end
+
+-- Day or night, from the file name ("mus_c_day_forest_1", "..._walk_night_2").
+-- Built once. Many places list day and night files together in one set; the
+-- tracks for the wrong time of day are left out of random play and the count.
+local TIME_OF_DAY = {}
+for id, name in pairs(DATA.files) do
+  local n = "_" .. name:lower()
+  if n:find("_night_", 1, true) then TIME_OF_DAY[id] = "night"
+  elseif n:find("_day_", 1, true) then TIME_OF_DAY[id] = "day" end
 end
 
 local function BuildTrackItems(entry)
@@ -412,8 +436,14 @@ local function BuildTrackItems(entry)
     -- Name order (1, 2, ... 10), except Favorites: the order they were starred.
     if not entry.anyTime then tracks = SortedTracks(tracks) end
     items[#items + 1] = { header = label .. " (" .. #tracks .. ")", active = active }
+    local seen = {}
     for _, id in ipairs(tracks) do
-      items[#items + 1] = { fileID = id, section = label, active = active, anyTime = entry.anyTime }
+      if TIME_OF_DAY[id] then seen[TIME_OF_DAY[id]] = true end
+    end
+    local mixed = seen.day and seen.night
+    for _, id in ipairs(tracks) do
+      items[#items + 1] = { fileID = id, section = label, active = active, anyTime = entry.anyTime,
+        showTime = mixed and TIME_OF_DAY[id] ~= nil }
     end
   end
 
@@ -443,16 +473,6 @@ local function BuildTrackItems(entry)
     if it.header then it.showNow = split and it.active end
   end
   return items
-end
-
--- Day or night, from the file name ("mus_c_day_forest_1", "..._walk_night_2").
--- Built once. Many places list day and night files together in one set; the
--- tracks for the wrong time of day are left out of random play and the count.
-local TIME_OF_DAY = {}
-for id, name in pairs(DATA.files) do
-  local n = "_" .. name:lower()
-  if n:find("_night_", 1, true) then TIME_OF_DAY[id] = "night"
-  elseif n:find("_day_", 1, true) then TIME_OF_DAY[id] = "day" end
 end
 
 -- The tracks the game can be playing here right now: those in the current
@@ -550,6 +570,7 @@ local function SetGameMusic(on, quiet)
 end
 
 local nowPlaying   -- the song PlayMusic is playing (nil = the game's own music)
+local nowStartedAt -- GetTime() when PlayMusic started it (for the progress bar)
 
 -- Fades. WoW has no fade for PlayMusic, so Minstrel eases the game's Music
 -- volume down, switches the song at the bottom, and eases it back up. The
@@ -679,7 +700,7 @@ end
 -- Play a song in place of the zone music.
 local function StartMusic(fileID)
   SongLog("Playing: " .. TrackName(fileID))
-  nowPlaying = fileID
+  nowPlaying, nowStartedAt = fileID, nil   -- started when PlayMusic runs, after the fade-out
   if not GameMusicOn() then
     -- Music was off, so nothing to fade from: switch it on silently, start the
     -- song and fade it in.
@@ -690,14 +711,17 @@ local function StartMusic(fileID)
     songEnded = true
     noHold = true
   end
-  FadeSwitch(function() PlayMusic(fileID) end)
+  FadeSwitch(function()
+    PlayMusic(fileID)
+    nowStartedAt = GetTime()
+  end)
 end
 
 -- Give the music back to the game (and switch Music off again if Play switched it on).
 local function EndMusic()
   local wasPlaying = nowPlaying
   if wasPlaying then SongLog("Stopped " .. TrackName(wasPlaying) .. "; the game's own music is back") else songReason = nil end
-  nowPlaying = nil
+  nowPlaying, nowStartedAt = nil, nil
   local function switch()
     if wasPlaying or fadePhase then StopMusic() end
     if db.musicOnByUs then
@@ -763,6 +787,50 @@ local function HideFileTip()
 end
 
 
+-- The places whose music includes a track, from the data: fileID -> { name = 1 or 2 }.
+-- A zone's own music counts as the zone (1); a subzone's music as the subzone (2),
+-- unless its zone already plays the track: the desert theme belongs to
+-- Blackfathom Deeps, not to all of Ashenvale. Built the first time it's needed.
+local playsIn
+local function PlacesFor(fileID)
+  if not playsIn then
+    playsIn = {}
+    local function scan(t, found)
+      for k, v in pairs(t) do
+        if type(v) == "table" then
+          scan(v, found)
+        elseif type(k) == "number" and type(v) == "number" then
+          found[v] = true
+        end
+      end
+    end
+    for zone, subs in pairs(DATA.zones) do
+      local own = {}
+      if type(subs[""]) == "table" then scan(subs[""], own) end
+      for id in pairs(own) do
+        playsIn[id] = playsIn[id] or {}
+        playsIn[id][zone] = 1
+      end
+      for sub, entry in pairs(subs) do
+        if sub ~= "" and type(entry) == "table" then
+          local found = {}
+          scan(entry, found)
+          local name = sub == "Dungeon" and zone or sub   -- a dungeon's inside
+          for id in pairs(found) do
+            if not own[id] then
+              playsIn[id] = playsIn[id] or {}
+              playsIn[id][name] = playsIn[id][name] or 2
+            end
+          end
+        end
+      end
+    end
+  end
+  return playsIn[fileID]
+end
+
+local PLACES_MAX = 6   -- zones named in the tooltip before "and N more"
+
 local function ShowFileTip(fileID)
   HideFileTip()
   if not fileID then return end
@@ -770,6 +838,39 @@ local function ShowFileTip(fileID)
   local line = "|cffaaaaaaFile:|r " .. raw .. "  |cff888888(" .. fileID .. ")|r"
   if DATA.versions[fileID] == "new" then
     line = line .. "\n" .. GREEN .. "New in Forever|r"
+  end
+  -- Playing now: how far in ("1:12 / 2:31").
+  local len = DATA.lengths[fileID]
+  if len and nowPlaying == fileID and nowStartedAt then
+    local at, total = math.floor(math.min(GetTime() - nowStartedAt, len)), math.floor(len + 0.5)
+    line = line .. ("\n|cffaaaaaaPlaying:|r %d:%02d / %d:%02d"):format(math.floor(at / 60), at % 60, math.floor(total / 60), total % 60)
+  end
+  -- Where else the game plays it: shared music ("Desert" in Blackfathom Deeps)
+  -- makes sense once you see it's the desert theme from Tanaris.
+  local where = PlacesFor(fileID)
+  if where then
+    local shown, shownSub = frame and frame.shownZone, frame and frame.shownSub
+    local names = {}
+    for z in pairs(where) do
+      if z ~= shown and z ~= shownSub then names[#names + 1] = z end
+    end
+    if #names > 0 then
+      -- Zones first, then the subzones that play it.
+      table.sort(names, function(a, b)
+        if where[a] ~= where[b] then return where[a] < where[b] end
+        return SortName(a) < SortName(b)
+      end)
+      local more = #names - PLACES_MAX
+      if more > 1 then
+        for i = #names, PLACES_MAX + 1, -1 do names[i] = nil end
+      end
+      local text = table.concat(names, ", ")
+      if more > 1 then text = text .. " and " .. more .. " more" end
+      local here = (shown and where[shown]) or (shownSub and where[shownSub])
+      local label = here and "Also plays in:" or "Plays in:"
+      -- First and in gold: where the music comes from is the interesting part.
+      line = "|cffffd100" .. label .. "|r |cffffffff" .. text .. "|r\n" .. line
+    end
   end
   fileTip.text:SetText(line)
   fileTip:SetHeight(math.max(18, fileTip.text:GetStringHeight() + 8))
@@ -1041,6 +1142,11 @@ local function ItemText(item)
   if item.fileID then
     -- What's playing is shown in the dropdown box ("Now playing:"); the list
     -- just marks the selected track with its checkmark.
+    -- Titles leave out Day/Night ("Forest · I"); a section with both kinds
+    -- (Favorites, a few mixed sets) adds a dim word so the two stay apart.
+    if item.showTime then
+      return TrackName(item.fileID) .. "  |cff777777" .. TIME_OF_DAY[item.fileID] .. "|r"
+    end
     return TrackName(item.fileID)
   end
   return item.label
@@ -1138,7 +1244,7 @@ local function OpenList(newItems, mode)
   local widest = 0
   for _, it in ipairs(listItems) do
     local text = it.header and (it.header .. "  (now)")
-      or (it.fileID and TrackName(it.fileID))
+      or (it.fileID and ItemText(it))
       or it.label
     list.measure:SetText(text)
     widest = math.max(widest, list.measure:GetUnboundedStringWidth() + (it.header and 6 or 24) + (it.fileID and 20 or 0))
@@ -1347,6 +1453,7 @@ function Minstrel_Refresh()
     full = full .. " - " .. sub .. ((fromSub or browsing) and "" or "  |cff888888(zone music)|r")
   end
   frame.fullTitle = full
+  frame.shownZone, frame.shownSub = zone, sub   -- left out of "Also plays in"
   hereButton:SetShown(browsing)
 
   trackItems = BuildTrackItems(entry)
@@ -1901,6 +2008,36 @@ local function CreateUI()
     end
   end)
   dropdown:SetScript("OnLeave", function() HideFileTip() GameTooltip:Hide() end)
+
+  -- Progress of the song Minstrel is playing: a thin gold line along the bottom
+  -- of the track box that fills as the song goes. Shows only while Minstrel
+  -- plays (the game never says where its own music is).
+  local barBack = dropdown:CreateTexture(nil, "OVERLAY")
+  barBack:SetColorTexture(GOLD_R, GOLD_G, GOLD_B, 0.15)
+  barBack:SetPoint("BOTTOMLEFT", 4, 3)
+  barBack:SetPoint("BOTTOMRIGHT", -4, 3)
+  barBack:SetHeight(2)
+  local barFill = dropdown:CreateTexture(nil, "OVERLAY", nil, 1)
+  barFill:SetColorTexture(GOLD_R, GOLD_G, GOLD_B, 0.85)
+  barFill:SetPoint("BOTTOMLEFT", barBack)
+  barFill:SetHeight(2)
+  local barWait = 0
+  dropdown:SetScript("OnUpdate", function(_, elapsed)
+    barWait = barWait - elapsed
+    if barWait > 0 then return end
+    barWait = 0.2
+    local len = nowPlaying and DATA.lengths[nowPlaying]
+    if not len then
+      barBack:Hide()
+      barFill:Hide()
+      return
+    end
+    -- Empty until the old song has faded out and this one starts.
+    local part = nowStartedAt and math.min((GetTime() - nowStartedAt) / len, 1) or 0
+    barBack:Show()
+    barFill:SetShown(part > 0)
+    barFill:SetWidth(math.max(barBack:GetWidth() * part, 0.01))
+  end)
 
   -- Gold down arrow, drawn the same way as the play icon.
   dropdown.arrow = Glyph(dropdown, "down")
